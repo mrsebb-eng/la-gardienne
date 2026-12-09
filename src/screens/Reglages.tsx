@@ -17,7 +17,7 @@ const M: [string, string, string, string][] = [
 export function Plus() {
   return <><Top title="Plus" />
     <div className="pad stack page" style={{ maxWidth: 760 }}><div className="list">{M.map(([k, i, l, s]) => <button key={k} className="item" onClick={() => go(k)}><span className="ava" style={{ '--c': 'var(--we)', width: 42, height: 42, color: 'var(--vert)', boxShadow: 'none' } as any}><Ic n={i} /></span><div className="b"><b>{l}</b><small>{s}</small></div><Ic n="right" s={18} /></button>)}</div>
-      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.0 · données stockées uniquement sur cet appareil, chiffrées.<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
+      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.0.1 · données stockées uniquement sur cet appareil, chiffrées.<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
 }
 const EVTS: [string, string][] = [['arrivee', 'Arrivée'], ['depart', 'Départ'], ['creneau', 'Début de promenade, déplacement ou rencontre'], ['acompte', 'Échéance d’acompte'], ['vaccin', 'Vaccin / vermifuge'], ['medicament', 'Médicament']];
 function RuleEditor({ r, onClose }: { r: any; onClose: () => void }) {

@@ -50,8 +50,14 @@ function Routes() {
       {NAV.map(([k, i, l]) => <button key={k} className={active === k ? 'on' : ''} aria-current={active === k ? 'page' : undefined} onClick={() => go(k)}><Ic n={i} /><span>{l}</span></button>)}
     </nav>
     <main className="main">{db.memoire && <div className="offline" style={{ background: 'var(--info)' }}>Aperçu : ce navigateur ne conserve pas les données. Installe l’application pour l’utiliser pour de vrai.</div>}{db.readonly && <div className="offline" style={{ background: 'var(--info)' }}>Appareil en lecture seule : les données ont été transférées sur un autre appareil.</div>}
-      <Offline />{page}</main>
+      <MajBandeau /><Offline />{page}</main>
   </div>;
+}
+function MajBandeau() {
+  const [v, s] = useState(false); useEffect(() => { import('./lib/swupdate').then(m => { s(m.nouvelleVersion()); m.onVersion(() => s(true)); }); }, []);
+  if (!v) return null;
+  return <div className="warn info" style={{ borderRadius: 0, justifyContent: 'center', alignItems: 'center' }} role="status"><Ic n="refresh" s={18} />Nouvelle version disponible (tes données sont conservées).
+    <button className="btn sm" onClick={() => import('./lib/swupdate').then(m => m.appliquer())}>Mettre à jour</button></div>;
 }
 function Offline() { const [on, s] = useState(navigator.onLine); useEffect(() => { const f = () => s(navigator.onLine); addEventListener('online', f); addEventListener('offline', f); return () => { removeEventListener('online', f); removeEventListener('offline', f); }; }, []); return on ? null : <div className="offline" role="status">Hors connexion · tout fonctionne sauf les vidéos Instagram</div>; }
 function Reminders() {

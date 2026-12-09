@@ -5,6 +5,6 @@ import App from './App';
 import { SPRITE } from './lib/sprite';
 document.body.insertAdjacentHTML('afterbegin', SPRITE);
 createRoot(document.getElementById('root')!).render(<App />);
-if ('serviceWorker' in navigator && location.protocol === 'https:' && !location.hostname.endsWith('claude.ai') && !location.hostname.endsWith('claudeusercontent.com')) {
-  import('virtual:pwa-register').then(({ registerSW }) => registerSW({ immediate: true })).catch(() => { });
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && !location.hostname.endsWith('claude.ai') && !location.hostname.endsWith('claudeusercontent.com')) {
+  import('./lib/swupdate').then(m => m.initSW());
 }
