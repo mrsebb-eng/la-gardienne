@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Top, Ic, go, back, replace, T, Sel, Toggle, Seg, Ava, useUI, Badge, Empty, Fab, Img, Sheet, Dot } from '../ui/kit';
 import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, ESPECES, ETIQUETTES, age, couleurLibre, prochesDe, reservations, typeOf, STATUTS, settings } from '../lib/store';
 import { get, all, put, putBlob, del, delBlob } from '../lib/db';
@@ -27,7 +27,7 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
   const a = animal(id); const { toast, confirm } = useUI(); if (!a) return <><Top backTo="animaux" title="Animal" /><Empty>Animal introuvable.</Empty></>;
   const ms = (a.maitres || []).map(maitre).filter(Boolean); const sa = a.sante || {}; const set = (t: string) => replace(`animal/${id}?tab=${t}`);
   const resas = reservations().filter(r => r.animaux?.includes(id)).sort((x, y) => y.debut.localeCompare(x.debut)); const j = all('journal').filter(x => x.animalId === id).sort((x, y) => (y.date + y.heure).localeCompare(x.date + x.heure));
-  const addPhotos = async () => { const fs = await pick('image/*', true); const ids: string[] = []; for (const f of fs) ids.push(await putBlob(await compress(f))); if (ids.length) { await put('animaux', { ...a, galerie: [...(a.galerie || []), ...ids], photo: a.photo || ids[0] }); toast(`${ids.length} photo(s) ajoutée(s)`); } };
+  const addPhotos = async () => { try { const fs = await pick('image/*', true); const ids: string[] = []; for (const f of fs) ids.push(await putBlob(await compress(f))); if (ids.length) { const cur = animal(id); await put('animaux', { ...cur, galerie: [...(cur.galerie || []), ...ids], photo: cur.photo || ids[0] }); toast(`${ids.length} photo(s) ajoutée(s)`); } } catch (e: any) { toast('Photo non enregistrée : ' + (e?.message || e)); } };
   return <>
     <Top backTo="animaux" title={a.nom} sub={nomMaitre(ms[0])} actions={<><button className="ib" aria-label="Fiche d’urgence" onClick={() => go('urgence/' + id)}><Ic n="sos" /></button><button className="ib" aria-label="Modifier" onClick={() => go(`animal/${id}/edit`)}><Ic n="edit" /></button></>} />
     <div className="pad stack page" style={{ maxWidth: 820 }}>
@@ -80,14 +80,16 @@ export function ColorPicker({ value, onChange, selfId }: { value: string; onChan
 const Field2 = ({ label, children }: any) => <label><div className="tiny" style={{ fontWeight: 700 }}>{label}</div>{children}</label>;
 export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
   const ex = id ? animal(id) : null; const { toast } = useUI();
-  const [a, setA] = useState<any>(() => ex ? JSON.parse(JSON.stringify(ex)) : { nom: '', espece: 'chien', race: '', sexe: '', naissance: '', sterilise: null, puce: '', couleur: couleurLibre(), galerie: [], temperament: '', etiquettes: [], alimentation: {}, assurance: '', maitres: q.get('m') ? [q.get('m')] : [], sante: { veto: {}, allergies: '', traitements: [], vaccins: [], vermifuges: [] } });
+  const dk = 'brouillon-animal-' + (id || 'new'); const [a, setA] = useState<any>(() => { try { const d = sessionStorage.getItem(dk); if (d) return JSON.parse(d); } catch { /* */ } return ex ? JSON.parse(JSON.stringify(ex)) : { nom: '', espece: 'chien', race: '', sexe: '', naissance: '', sterilise: null, puce: '', couleur: couleurLibre(), galerie: [], temperament: '', etiquettes: [], alimentation: {}, assurance: '', maitres: q.get('m') ? [q.get('m')] : [], sante: { veto: {}, allergies: '', traitements: [], vaccins: [], vermifuges: [] } }; });
+  useEffect(() => { try { sessionStorage.setItem(dk, JSON.stringify(a)); } catch { /* */ } }, [a]);
   const [col, setCol] = useState(false); const up = (p: any) => setA((x: any) => ({ ...x, ...p })); const us = (p: any) => up({ sante: { ...a.sante, ...p } });
-  const photo = async (capture: boolean) => { const [f] = await pick('image/*', false, capture); if (!f) return; const pid = await putBlob(await compress(f)); up({ photo: pid, galerie: [...(a.galerie || []), pid] }); };
+  const photo = async (capture: boolean) => { try { const [f] = await pick('image/*', false, capture); if (!f) return; const pid = await putBlob(await compress(f)); setA((x: any) => ({ ...x, photo: pid, galerie: [...(x.galerie || []), pid] }));
+    if (ex) { const cur = animal(ex.id); await put('animaux', { ...cur, photo: pid, galerie: [...(cur.galerie || []), pid] }); } toast('Photo ajoutée'); } catch (e: any) { toast('Photo non enregistrée : ' + (e?.message || e)); } };
   const save = async () => {
     if (!a.nom.trim()) return toast('Le nom est obligatoire.'); if (!a.maitres.length) return toast('Choisis au moins un maître.');
     const ch = ex ? Object.keys(LABELS).filter(k => JSON.stringify(ex[k]) !== JSON.stringify(a[k])).map(k => LABELS[k]) : ['création de la fiche'];
     const s = await put('animaux', { ...a, historique: [...(a.historique || []), ...(ch.length ? [{ date: new Date().toISOString(), champs: ch.join(', ') }] : [])] });
-    toast('Fiche enregistrée'); go('animal/' + s.id);
+    try { sessionStorage.removeItem(dk); } catch { /* */ } toast('Fiche enregistrée'); go('animal/' + s.id);
   };
   const list = (k: 'traitements' | 'vaccins' | 'vermifuges', fields: [string, string, string?][]) => <>{(a.sante[k] || []).map((x: any, i: number) => <div key={i} className="card" style={{ marginBottom: 8, padding: 10 }}>
     <div className={fields.length === 3 ? 'g3' : 'g2'}>{fields.map(([f, l, t]) => <T key={f} label={l} type={t || 'text'} value={x[f]} onChange={(v: string) => us({ [k]: a.sante[k].map((y: any, j: number) => j === i ? { ...y, [f]: v } : y) })} />)}</div>
@@ -118,7 +120,7 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
       <div className="field"><span>Vaccins</span>{list('vaccins', [['nom', 'Vaccin'], ['date', 'Fait le', 'date'], ['echeance', 'Échéance', 'date']])}</div>
       <div className="field"><span>Vermifuges</span>{list('vermifuges', [['nom', 'Produit'], ['date', 'Fait le', 'date'], ['echeance', 'Échéance', 'date']])}</div>
       <div className="field"><span>Carnet de vaccination (photo)</span><div className="row">{a.sante.carnet && <Img id={a.sante.carnet} className="big-photo" />}<button className="btn sm ghost" onClick={async () => { const [f] = await pick('image/*', false, true); if (f) us({ carnet: await putBlob(await compress(f)) }); }}><Ic n="cam" s={18} />Photographier le carnet</button></div></div>
-      <div className="row end" style={{ marginTop: 16 }}><button className="btn ghost" onClick={() => back()}>Annuler</button><button className="btn" onClick={save}><Ic n="check" s={20} />Enregistrer</button></div>
+      <div className="row end" style={{ marginTop: 16 }}><button className="btn ghost" onClick={() => { try { sessionStorage.removeItem(dk); } catch { /* */ } back(); }}>Annuler</button><button className="btn" onClick={save}><Ic n="check" s={20} />Enregistrer</button></div>
     </div>
     {col && <Sheet title="Choix de la couleur" onClose={() => setCol(false)}><p className="small muted" style={{ marginTop: 0 }}>Les couleurs barrées sont déjà prises. La première libre est proposée par défaut.</p><ColorPicker value={a.couleur} selfId={ex?.id} onChange={c => up({ couleur: c })} />
       <button className="btn block" style={{ marginTop: 14 }} onClick={() => setCol(false)}>Valider</button></Sheet>}
