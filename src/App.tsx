@@ -1,0 +1,76 @@
+import { useEffect, useState } from 'react';
+import * as db from './lib/db';
+import { ensureDefaults, archiveAttentes } from './lib/store';
+import { tick } from './lib/notifs';
+import { Splash } from './ui/Splash';
+import { UIProvider, useRoute, go, Ic, Logo, useUI, useData, useWide } from './ui/kit';
+import { Lock } from './screens/Lock';
+import { Accueil } from './screens/Accueil';
+import { Agenda } from './screens/Agenda';
+import { ResaForm, ResaDetail, Attente, AttenteForm } from './screens/Resas';
+import { Animaux, AnimalFiche, AnimalForm, Urgence } from './screens/Animaux';
+import { Maitres, MaitreFiche, MaitreForm, Contrat } from './screens/Maitres';
+import { JournalForm } from './screens/Journal';
+import { Decomptes, DecompteForm, DecompteView, Modele, Tarifs } from './screens/Decomptes';
+import { Compta, ComptaAnnee, PaiementForm, DepenseForm, Impayes, Km, Stats } from './screens/Compta';
+import { Videos, VideoDetail, Instagram } from './screens/Videos';
+import { Plus, Rappels, Parametres, Types, Sauvegarde } from './screens/Reglages';
+
+const NAV: [string, string, string, string[]][] = [
+  ['agenda', 'cal', 'Agenda', ['agenda', 'resa', 'attente']], ['animaux', 'paw', 'Animaux', ['animaux', 'animal', 'urgence', 'journal']],
+  ['maitres', 'users', 'Maîtres', ['maitres', 'maitre', 'contrat']], ['decomptes', 'doc', 'Décomptes', ['decomptes', 'decompte', 'modele', 'tarifs']],
+  ['plus', 'dots', 'Plus', ['plus', 'compta', 'paiement', 'depense', 'impayes', 'km', 'stats', 'videos', 'video', 'instagram', 'rappels', 'parametres', 'types', 'sauvegarde']],
+];
+function Routes() {
+  useData(); const route = useRoute(); const wide = useWide();
+  const [path, qs] = route.split('?'); const s = path.split('/'); const q = new URLSearchParams(qs || ''); const id = s[1];
+  const R: Record<string, () => JSX.Element> = {
+    accueil: () => <Accueil />, agenda: () => <Agenda q={q} />,
+    resa: () => id === 'new' ? <ResaForm q={q} /> : s[2] === 'edit' ? <ResaForm id={id} q={q} /> : <ResaDetail id={id} />,
+    attente: () => id === 'new' ? <AttenteForm q={q} /> : id ? <AttenteForm id={id} q={q} /> : <Attente />,
+    animaux: () => <Animaux />,
+    animal: () => id === 'new' ? <AnimalForm q={q} /> : s[2] === 'edit' ? <AnimalForm id={id} q={q} /> : wide ? <div className="split"><div className="col"><Animaux sel={id} /></div><div><AnimalFiche id={id} tab={q.get('tab') || 'infos'} /></div></div> : <AnimalFiche id={id} tab={q.get('tab') || 'infos'} />,
+    urgence: () => <Urgence id={id} />,
+    maitres: () => <Maitres />,
+    maitre: () => id === 'new' ? <MaitreForm q={q} /> : s[2] === 'edit' ? <MaitreForm id={id} q={q} /> : wide ? <div className="split"><div className="col"><Maitres sel={id} /></div><div><MaitreFiche id={id} /></div></div> : <MaitreFiche id={id} />,
+    contrat: () => <Contrat mid={id} />, journal: () => <JournalForm id={id === 'new' ? undefined : id} q={q} />,
+    decomptes: () => <Decomptes />, decompte: () => id === 'new' ? <DecompteForm q={q} /> : s[2] === 'edit' ? <DecompteForm id={id} q={q} /> : <DecompteView id={id} />,
+    modele: () => <Modele />, tarifs: () => <Tarifs />,
+    compta: () => id === 'annee' ? <ComptaAnnee q={q} /> : <Compta q={q} />, paiement: () => <PaiementForm id={id === 'new' ? undefined : id} q={q} />,
+    depense: () => <DepenseForm id={id === 'new' ? undefined : id} />, impayes: () => <Impayes />, km: () => <Km />, stats: () => <Stats />,
+    videos: () => <Videos />, video: () => <VideoDetail id={id} />, instagram: () => <Instagram q={q} />,
+    plus: () => <Plus />, rappels: () => <Rappels q={q} />, parametres: () => <Parametres />, types: () => <Types />, sauvegarde: () => <Sauvegarde />,
+  };
+  useEffect(() => { window.scrollTo(0, 0); }, [path]);
+  const page = (R[s[0]] || R.accueil)();
+  const active = NAV.find(n => n[3].includes(s[0]))?.[0];
+  return <div className="shell">
+    <nav className="nav" aria-label="Navigation principale">
+      <button className="navlogo" aria-label="Accueil" onClick={() => go('accueil')}><Logo s={52} /></button>
+      {NAV.map(([k, i, l]) => <button key={k} className={active === k ? 'on' : ''} aria-current={active === k ? 'page' : undefined} onClick={() => go(k)}><Ic n={i} /><span>{l}</span></button>)}
+    </nav>
+    <main className="main">{db.memoire && <div className="offline" style={{ background: 'var(--info)' }}>Aperçu : ce navigateur ne conserve pas les données. Installe l’application pour l’utiliser pour de vrai.</div>}{db.readonly && <div className="offline" style={{ background: 'var(--info)' }}>Appareil en lecture seule : les données ont été transférées sur un autre appareil.</div>}
+      <Offline />{page}</main>
+  </div>;
+}
+function Offline() { const [on, s] = useState(navigator.onLine); useEffect(() => { const f = () => s(navigator.onLine); addEventListener('online', f); addEventListener('offline', f); return () => { removeEventListener('online', f); removeEventListener('offline', f); }; }, []); return on ? null : <div className="offline" role="status">Hors connexion · tout fonctionne sauf les vidéos Instagram</div>; }
+function Reminders() {
+  const { toast } = useUI();
+  useEffect(() => {
+    const run = () => tick(r => toast('🔔 ' + r.texte)); run(); const t = setInterval(run, 30000);
+    const v = () => document.visibilityState === 'visible' && run(); document.addEventListener('visibilitychange', v);
+    const onMsg = (e: MessageEvent) => { if (e.data?.type === 'notif-action') import('./lib/notifs').then(m => m.setEtat(e.data.key, e.data.action === 'fait' ? 'fait' : 'reporte', e.data.action === 'r10' ? 10 : 60)); };
+    navigator.serviceWorker?.addEventListener('message', onMsg);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', v); navigator.serviceWorker?.removeEventListener('message', onMsg); };
+  }, []);
+  return null;
+}
+export default function App() {
+  const [boot, setBoot] = useState<'loading' | 'new' | 'locked'>('loading'); const [splash, setSplash] = useState(true); const [open, setOpen] = useState(false);
+  useEffect(() => { Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(() => setBoot('new')); }, []);
+  const unlocked = async () => { await ensureDefaults(); await archiveAttentes(); setOpen(true); if (location.hash.length < 3) location.hash = '#/accueil'; };
+  return <UIProvider>
+    {splash && <Splash ready={boot !== 'loading'} onDone={() => setSplash(false)} />}
+    {boot !== 'loading' && (open ? <><Routes /><Reminders /></> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}
+  </UIProvider>;
+}

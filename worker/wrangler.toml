@@ -1,0 +1,11 @@
+name = "gardienne-instagram"
+main = "instagram.js"
+compatibility_date = "2026-12-01"
+[vars]
+APP_ORIGIN = "https://ADRESSE-DE-L-APPLICATION"
+IG_APP_ID = "IDENTIFIANT-APP-INSTAGRAM"
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "A-REMPLIR-APRES-wrangler-kv-namespace-create"
+[triggers]
+crons = ["17 4 * * *"]

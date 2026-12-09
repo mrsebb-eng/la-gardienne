@@ -1,0 +1,117 @@
+import { useEffect, useState } from 'react';
+import { Top, Ic, go, T, Sel, Toggle, Seg, useUI, Empty, Sheet, Badge } from '../ui/kit';
+import { all, get, put, del, changePassword, setReadonly, readonly } from '../lib/db';
+import { settings, saveSettings, types, typeOf, animaux, DEFAULT_RULES } from '../lib/store';
+import { computeRappels, setEtat } from '../lib/notifs';
+import { today, addDays, fr, frLong, VACANCES } from '../lib/dates';
+import { exportBackup, readBackup, importBackup, resume } from '../lib/backup';
+import { share, download, pick } from '../lib/files';
+import { MajButton } from './Accueil';
+import { igConnected } from '../lib/instagram';
+const M: [string, string, string, string][] = [
+  ['compta', 'euro', 'Comptabilité', 'Encaissé, dépenses, solde du mois'], ['impayes', 'alert', 'Impayés', 'Acomptes et soldes en retard'], ['km', 'car', 'Kilométrage', 'Déplacements et promenades'], ['stats', 'chart', 'Statistiques', 'Chiffre d’affaires, clients fidèles'],
+  ['videos', 'video', 'Vidéos pub', 'Tes vidéos et Reels Instagram'], ['attente', 'wait', 'Liste d’attente', 'Demandes à placer'], ['rappels', 'bell', 'Rappels et notifications', 'Du jour, à venir, programmés'],
+  ['tarifs', 'euro', 'Tarifs', 'Prix et tranches horaires'], ['modele', 'doc', 'Modèle de décompte', 'Coordonnées, IBAN, mentions'], ['types', 'list', 'Types de prestation', 'Icônes et libellés'],
+  ['parametres', 'gear', 'Paramètres', 'Agenda, seuils, clinique, mot de passe'], ['sauvegarde', 'cloud', 'Sauvegarde, export et import', 'Fichier chiffré, changer d’appareil'],
+];
+export function Plus() {
+  return <><Top title="Plus" />
+    <div className="pad stack page" style={{ maxWidth: 760 }}><div className="list">{M.map(([k, i, l, s]) => <button key={k} className="item" onClick={() => go(k)}><span className="ava" style={{ '--c': 'var(--we)', width: 42, height: 42, color: 'var(--vert)', boxShadow: 'none' } as any}><Ic n={i} /></span><div className="b"><b>{l}</b><small>{s}</small></div><Ic n="right" s={18} /></button>)}</div>
+      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.0 · données stockées uniquement sur cet appareil, chiffrées.<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
+}
+const EVTS: [string, string][] = [['arrivee', 'Arrivée'], ['depart', 'Départ'], ['creneau', 'Début de promenade, déplacement ou rencontre'], ['acompte', 'Échéance d’acompte'], ['vaccin', 'Vaccin / vermifuge'], ['medicament', 'Médicament']];
+function RuleEditor({ r, onClose }: { r: any; onClose: () => void }) {
+  const [x, setX] = useState<any>(r); const up = (p: any) => setX((y: any) => ({ ...y, ...p })); const { toast } = useUI();
+  return <Sheet title={r.id ? 'Modifier la règle' : 'Nouvelle règle'} onClose={onClose}>
+    <Sel label="Événement" value={x.evenement} onChange={v => up({ evenement: v })} opts={EVTS} />
+    <Seg label="Moment" value={x.moment} onChange={v => up({ moment: v })} opts={[['avant', 'Avant'], ['moment', 'Au moment'], ['apres', 'Après']]} />
+    {x.moment !== 'moment' && <div className="g2" style={{ marginTop: 12 }}><T label="Délai" type="number" value={x.delai} onChange={(v: any) => up({ delai: v })} /><Sel label="Unité" value={x.unite} onChange={v => up({ unite: v })} opts={[['min', 'minutes'], ['h', 'heures'], ['j', 'jours']]} /></div>}
+    {x.unite === 'j' && <T label="À heure fixe (facultatif)" type="time" value={x.heureFixe} onChange={(v: string) => up({ heureFixe: v })} hint="Par exemple la veille à 18 h : 1 jour avant, heure fixe 18:00." />}
+    <Sel label="Portée" value={x.portee} onChange={v => up({ portee: v, porteeVal: '' })} opts={[['toutes', 'Toutes les réservations'], ['type', 'Un type de prestation'], ['animal', 'Un animal']]} />
+    {x.portee === 'type' && <Sel label="Type" value={x.porteeVal} onChange={v => up({ porteeVal: v })} opts={[['', '—'], ...types().map(t => [t.id, `${t.icon} ${t.label}`] as [string, string])]} />}
+    {x.portee === 'animal' && <Sel label="Animal" value={x.porteeVal} onChange={v => up({ porteeVal: v })} opts={[['', '—'], ...animaux().map(a => [a.id, a.nom] as [string, string])]} />}
+    <T label="Texte" value={x.texte} onChange={(v: string) => up({ texte: v })} hint="Mots remplacés automatiquement : {animal} {maitre} {heure} {date} {type}" />
+    <Toggle label="Active" value={x.actif} onChange={v => up({ actif: v })} />
+    <div className="row end" style={{ marginTop: 12 }}>{r.id && <button className="btn ghost" onClick={async () => { await del('rules', r.id); onClose(); }}>Supprimer</button>}<button className="btn" onClick={async () => { await put('rules', x); toast('Règle enregistrée'); onClose(); }}>Enregistrer</button></div>
+  </Sheet>;
+}
+export function Rappels({ q }: { q: URLSearchParams }) {
+  const [tab, setTab] = useState(q.get('tab') || 'jour'); const [ed, setEd] = useState<any>(null); const { toast } = useUI();
+  const d = today(); const list = tab === 'jour' ? computeRappels(d, d) : computeRappels(addDays(d, 1), addDays(d, 30));
+  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  return <><Top backTo title="Rappels et notifications" />
+    <div className="pad stack page" style={{ maxWidth: 760 }}>
+      <Seg label="Onglets" value={tab} onChange={setTab} opts={[['jour', 'Aujourd’hui'], ['avenir', 'À venir'], ['programmees', 'Programmées']]} />
+      {perm !== 'granted' && <div className="warn"><Ic n="bell" s={18} /><div>Notifications du téléphone {perm === 'denied' ? 'refusées (à réactiver dans les réglages de Chrome)' : 'pas encore autorisées'}. {perm === 'default' && <button className="lnk" onClick={async () => { await Notification.requestPermission(); toast('Merci !'); }}>Autoriser</button>}</div></div>}
+      <div className="warn info small">Les rappels s’affichent quand l’application est ouverte ou en arrière-plan. Les rappels application fermée sont suspendus pour le moment ; ceux du jour restent sur le tableau de bord.</div>
+      {tab !== 'programmees' ? (list.length ? <div className="list">{list.map(r => <div key={r.key} className="item" style={{ opacity: r.etat === 'fait' ? .5 : 1 }}><div className="b"><b style={{ fontWeight: 600 }}>{r.texte}</b><small>{tab === 'avenir' ? frLong(r.at.toISOString().slice(0, 10)) + ' · ' : ''}{r.at.toTimeString().slice(0, 5)} {r.etat === 'fait' ? '· fait' : r.etat === 'reporte' ? '· reporté' : ''}</small></div>
+        {r.etat !== 'fait' && <><button className="ib" style={{ color: 'var(--ok)' }} aria-label="Fait" onClick={() => setEtat(r.key, 'fait')}><Ic n="check" /></button><button className="btn sm ghost" onClick={() => setEtat(r.key, 'reporte', 10)}>10 min</button><button className="btn sm ghost" onClick={() => setEtat(r.key, 'reporte', 60)}>1 h</button></>}</div>)}</div> : <Empty icon="bell">Aucun rappel.</Empty>)
+        : <><div className="list">{all('rules').map(r => <div key={r.id} className="item"><button className="b" style={{ textAlign: 'left' }} onClick={() => setEd(r)}><b>{EVTS.find(e => e[0] === r.evenement)?.[1]} · {r.moment === 'moment' ? 'au moment' : `${r.delai} ${{ min: 'min', h: 'h', j: 'j' }[r.unite as 'h']} ${r.moment === 'avant' ? 'avant' : 'après'}`}{r.heureFixe && r.unite === 'j' ? ` à ${r.heureFixe}` : ''}</b><small>{r.texte}</small></button>
+          <label className="toggle" style={{ border: 0, minHeight: 0 }}><input type="checkbox" role="switch" aria-label="Active" checked={r.actif} onChange={e => put('rules', { ...r, actif: e.target.checked })} /><i /></label></div>)}</div>
+          <div className="row"><button className="btn" onClick={() => setEd({ evenement: 'arrivee', moment: 'avant', delai: 2, unite: 'h', portee: 'toutes', texte: '{animal} : ', actif: true })}><Ic n="plus" s={18} />Nouvelle règle</button>
+            <button className="btn ghost sm" onClick={async () => { for (const r of DEFAULT_RULES) if (!get('rules', r.id)) await put('rules', r); toast('Règles par défaut rétablies'); }}>Rétablir les règles par défaut</button></div></>}
+    </div>{ed && <RuleEditor r={ed} onClose={() => setEd(null)} />}</>;
+}
+export function Parametres() {
+  const [s, setS] = useState<any>(settings()); const { toast } = useUI(); const up = (p: any) => setS((x: any) => ({ ...x, ...p })); const [pw, setPw] = useState({ a: '', b: '', c: '' });
+  useEffect(() => { if (location.hash.includes('#contrat')) document.getElementById('contrat')?.scrollIntoView(); }, []);
+  return <><Top backTo title="Paramètres" />
+    <div className="pad page" style={{ maxWidth: 720 }}>
+      <div className="sec">Décompte</div><T label="Nom" value={s.nom} onChange={(v: string) => up({ nom: v })} /><T label="Adresse" value={s.adresse} onChange={(v: string) => up({ adresse: v })} /><T label="Code postal et ville" value={s.ville} onChange={(v: string) => up({ ville: v })} /><T label="IBAN" value={s.iban} onChange={(v: string) => up({ iban: v.toUpperCase() })} />
+      <div className="sec">Agenda</div><Sel label="Vue par défaut" value={s.vueDefaut} onChange={v => up({ vueDefaut: v })} opts={[['mois', 'Mois'], ['semaine', 'Semaine'], ['jour', 'Jour']]} />
+      <div className="g2"><T label="Alerte : animaux présents le même jour" type="number" min={1} value={s.seuilCapacite} onChange={(v: any) => up({ seuilCapacite: v || 4 })} hint="Valeur provisoire : 4 (à confirmer)" /><T label="Arrivées + départs max par jour" type="number" min={1} value={s.maxMouvements} onChange={(v: any) => up({ maxMouvements: v || 3 })} /></div>
+      <button className="lnk small" onClick={() => go('tarifs')}>Tranches horaires d’arrivée et de départ › Tarifs</button>
+      <div className="sec">Vacances scolaires (Fédération Wallonie-Bruxelles)</div>
+      <div className="small muted">Intégrées jusqu’à l’été {VACANCES.at(-1)![1].slice(0, 4)}. Ajoute ici les périodes suivantes dès qu’elles sont publiées.</div>
+      {(s.vacancesExtra || []).map((v: any, i: number) => <div key={i} className="g3"><T label="Du" type="date" value={v[0]} onChange={(x: string) => up({ vacancesExtra: s.vacancesExtra.map((y: any, k: number) => k === i ? [x, y[1], y[2]] : y) })} /><T label="Au" type="date" value={v[1]} onChange={(x: string) => up({ vacancesExtra: s.vacancesExtra.map((y: any, k: number) => k === i ? [y[0], x, y[2]] : y) })} /><T label="Nom" value={v[2]} onChange={(x: string) => up({ vacancesExtra: s.vacancesExtra.map((y: any, k: number) => k === i ? [y[0], y[1], x] : y) })} /></div>)}
+      <button className="btn sm ghost" onClick={() => up({ vacancesExtra: [...(s.vacancesExtra || []), ['', '', 'Vacances']] })}><Ic n="plus" s={16} />Ajouter une période</button>
+      <div className="sec">Rappels</div><T label="Rappel de sauvegarde tous les (jours)" type="number" value={s.sauvegardeJours} onChange={(v: any) => up({ sauvegardeJours: v || 7 })} />
+      <button className="lnk small" onClick={() => go('rappels?tab=programmees')}>Délais des rappels (veille, 1 h avant…) › Rappels programmés</button>
+      <div className="sec">Clinique vétérinaire de garde</div><T label="Nom" value={s.clinique.nom} onChange={(v: string) => up({ clinique: { ...s.clinique, nom: v } })} /><div className="g2"><T label="Téléphone" type="tel" value={s.clinique.tel} onChange={(v: string) => up({ clinique: { ...s.clinique, tel: v } })} /><T label="Adresse" value={s.clinique.adresse} onChange={(v: string) => up({ clinique: { ...s.clinique, adresse: v } })} /></div>
+      <div className="sec">RGPD</div><T label="Signaler les clients inactifs depuis (années)" type="number" value={s.rgpdAns} onChange={(v: any) => up({ rgpdAns: v || 3 })} />
+      <div className="sec" id="contrat">Modèle de contrat et décharge</div><T label="Texte ({gardienne}, {maitre}, {animaux} sont remplacés)" type="textarea" value={s.contratModele} onChange={(v: string) => up({ contratModele: v })} rows={10} />
+      <div className="sec">Instagram</div><button className="btn sm ghost" onClick={() => go('instagram')}><Ic n="insta" s={16} />{igConnected() ? 'Connecté · gérer' : 'Connecter mon compte'}</button>
+      <button className="btn block" style={{ margin: '18px 0' }} onClick={async () => { await saveSettings(s); toast('Paramètres enregistrés'); }}><Ic n="check" s={20} />Enregistrer les paramètres</button>
+      <div className="sec">Changer le mot de passe</div><T label="Mot de passe actuel" type="password" value={pw.a} onChange={(v: string) => setPw({ ...pw, a: v })} /><T label="Nouveau mot de passe" type="password" value={pw.b} onChange={(v: string) => setPw({ ...pw, b: v })} /><T label="Confirme" type="password" value={pw.c} onChange={(v: string) => setPw({ ...pw, c: v })} />
+      <button className="btn ghost" onClick={async () => { if (pw.b.length < 8) return toast('8 caractères au minimum'); if (pw.b !== pw.c) return toast('Les mots de passe ne correspondent pas'); try { await changePassword(pw.a, pw.b); toast('Mot de passe changé'); setPw({ a: '', b: '', c: '' }); } catch (e: any) { toast(e.message); } }}>Changer</button>
+    </div></>;
+}
+export function Types() {
+  const [ed, setEd] = useState<any>(null); const { toast } = useUI();
+  return <><Top backTo title="Types de prestation" />
+    <div className="pad stack page" style={{ maxWidth: 720 }}><div className="list">{types().map(t => <button key={t.id} className="item" onClick={() => setEd(t)}><span style={{ fontSize: 28 }}>{t.icon}</span><div className="b"><b>{t.label}</b><small>{t.mode === 'jours' ? 'Plusieurs jours' : 'Créneau horaire'}{t.mouvements ? ' · compte dans les arrivées/départs' : ''}</small></div><Ic n="edit" s={18} /></button>)}</div>
+      <button className="btn" onClick={() => setEd({ label: '', icon: '🐾', mode: 'creneau', mouvements: false, ordre: types().length + 1 })}><Ic n="plus" s={18} />Ajouter un type</button></div>
+    {ed && <Sheet title={ed.id ? 'Modifier le type' : 'Nouveau type'} onClose={() => setEd(null)}>
+      <div className="g2"><T label="Icône (emoji)" value={ed.icon} onChange={(v: string) => setEd({ ...ed, icon: v })} /><T label="Libellé" value={ed.label} onChange={(v: string) => setEd({ ...ed, label: v })} /></div>
+      <Sel label="Dans l’agenda" value={ed.mode} onChange={v => setEd({ ...ed, mode: v })} opts={[['jours', 'Plusieurs jours (arrivée / départ)'], ['creneau', 'Créneau horaire']]} />
+      <Toggle label="Compte dans les arrivées et départs du jour" value={ed.mouvements} onChange={v => setEd({ ...ed, mouvements: v })} />
+      <div className="row end" style={{ marginTop: 12 }}>{ed.id && !['garde-chien', 'garde-chat'].includes(ed.id) && <button className="btn ghost" onClick={async () => { await put('types', { ...ed, archive: true }); setEd(null); }}>Retirer</button>}
+        <button className="btn" onClick={async () => { if (!ed.label) return toast('Libellé obligatoire'); const t = await put('types', ed); if (!all('tarifs').some(x => x.typeId === t.id)) await put('tarifs', { typeId: t.id, semaine: null, weekend: null, ferie: null, unite: 'passage', effet: today() }); setEd(null); toast('Enregistré'); }}>Enregistrer</button></div></Sheet>}</>;
+}
+export function Sauvegarde() {
+  const { toast, confirm } = useUI(); const s = settings(); const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [busy, setBusy] = useState(''); const [imp, setImp] = useState<{ f: File; pw: string } | null>(null);
+  useEffect(() => { if (location.hash.includes('import=1')) choose(); }, []);
+  const exp = async () => { if (pw.length < 6) return toast('Mot de passe de 6 caractères au minimum'); if (pw !== pw2) return toast('Les mots de passe ne correspondent pas');
+    setBusy('Préparation du fichier chiffré…'); try { const b = await exportBackup(pw); const f = new File([b], `Gardienne-sauvegarde-${today()}.gardienne`, { type: 'application/octet-stream' });
+      if (!(await share({ title: f.name, files: [f] }))) download(f, f.name); await saveSettings({ derniereSauvegarde: new Date().toISOString() }); toast('Sauvegarde prête'); setPw(''); setPw2(''); } catch (e: any) { toast(e.message); } setBusy(''); };
+  async function choose() { const [f] = await pick('.gardienne,application/octet-stream,*/*'); if (f) setImp({ f, pw: '' }); }
+  const doImport = async () => { if (!imp) return; setBusy('Lecture du fichier…'); try { const j = await readBackup(imp.f, imp.pw); const r = resume(j);
+      if (await confirm({ title: 'Remplacer toutes les données de cet appareil ?', text: `Sauvegarde du ${new Date(r.date).toLocaleString('fr-BE')} : ${r.animaux} animaux, ${r.maitres} maîtres, ${r.resas} réservations, ${r.photos} photos. Les données actuelles de cet appareil seront remplacées.`, ok: 'Importer', danger: true })) {
+        setBusy('Import en cours…'); await importBackup(j); await setReadonly(false); toast('Import terminé'); setImp(null); go('accueil'); } } catch (e: any) { toast(e.message); } setBusy(''); };
+  return <><Top backTo title="Sauvegarde, export et import" />
+    <div className="pad stack page" style={{ maxWidth: 680 }}>
+      <div className="card row sb"><div><b>Dernière sauvegarde</b><div className="small muted">{s.derniereSauvegarde ? new Date(s.derniereSauvegarde).toLocaleString('fr-BE', { dateStyle: 'long', timeStyle: 'short' }) : 'Jamais'}</div></div><Badge k={s.derniereSauvegarde ? 'ok' : 'err'}>{s.derniereSauvegarde ? 'OK' : 'À faire'}</Badge></div>
+      <div className="card"><h3><Ic n="upload" s={20} />Exporter une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Un seul fichier contient tout (fiches, photos, réservations, décomptes, comptabilité), chiffré avec le mot de passe que tu choisis ici. Enregistre-le où tu veux : Google Drive, e-mail à toi-même, clé USB…</p>
+        <T label="Mot de passe du fichier" type="password" value={pw} onChange={setPw} autoComplete="new-password" /><T label="Confirme" type="password" value={pw2} onChange={setPw2} autoComplete="new-password" />
+        <div className="warn small" style={{ marginBottom: 10 }}>Sans ce mot de passe, le fichier ne pourra pas être ouvert.</div>
+        <button className="btn block" disabled={!!busy} onClick={exp}><Ic n="download" s={18} />Exporter et partager</button></div>
+      <div className="card"><h3><Ic n="restore" s={20} />Importer une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Pour passer à un autre appareil ou mettre la tablette à jour. L’import remplace toutes les données de cet appareil, après confirmation.</p>
+        {!imp ? <button className="btn ghost block" disabled={!!busy || readonly} onClick={choose}><Ic n="upload" s={18} />Choisir le fichier</button> : <>
+          <div className="small"><b>{imp.f.name}</b> ({Math.round(imp.f.size / 1024)} Ko)</div><T label="Mot de passe du fichier" type="password" value={imp.pw} onChange={(v: string) => setImp({ ...imp, pw: v })} />
+          <div className="row end"><button className="btn ghost" onClick={() => setImp(null)}>Annuler</button><button className="btn" disabled={!!busy} onClick={doImport}>Importer</button></div></>}</div>
+      <div className="card"><h3>Ancien appareil</h3><p className="small muted" style={{ marginTop: 0 }}>Après avoir importé tes données sur le nouvel appareil, passe celui-ci en lecture seule pour éviter de modifier deux versions.</p>
+        <Toggle label="Cet appareil est en lecture seule" value={readonly} onChange={async v => { if (v && !(await confirm({ title: 'Passer en lecture seule ?', text: 'Tu pourras consulter les données mais plus les modifier (sauf en important une nouvelle sauvegarde).', ok: 'Lecture seule' }))) return; await setReadonly(v); }} /></div>
+      {busy && <div className="warn info">{busy}</div>}
+    </div></>;
+}
+export { typeOf, fr };
