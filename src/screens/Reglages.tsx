@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import * as sync from '../lib/sync';
+import * as gg from '../lib/google';
 import { Top, Ic, go, T, Sel, Toggle, Seg, useUI, Empty, Sheet, Badge } from '../ui/kit';
 import { all, get, put, del, changePassword, setReadonly, readonly } from '../lib/db';
 import { settings, saveSettings, types, typeOf, animaux, DEFAULT_RULES } from '../lib/store';
@@ -12,12 +14,12 @@ const M: [string, string, string, string][] = [
   ['compta', 'euro', 'Comptabilité', 'Encaissé, dépenses, solde du mois'], ['impayes', 'alert', 'Impayés', 'Acomptes et soldes en retard'], ['km', 'car', 'Kilométrage', 'Déplacements et promenades'], ['stats', 'chart', 'Statistiques', 'Chiffre d’affaires, clients fidèles'],
   ['videos', 'video', 'Vidéos pub', 'Tes vidéos et Reels Instagram'], ['attente', 'wait', 'Liste d’attente', 'Demandes à placer'], ['rappels', 'bell', 'Rappels et notifications', 'Du jour, à venir, programmés'],
   ['tarifs', 'euro', 'Tarifs', 'Prix et tranches horaires'], ['modele', 'doc', 'Modèle de décompte', 'Coordonnées, IBAN, mentions'], ['types', 'list', 'Types de prestation', 'Icônes et libellés'],
-  ['parametres', 'gear', 'Paramètres', 'Agenda, seuils, clinique, mot de passe'], ['sauvegarde', 'cloud', 'Sauvegarde, export et import', 'Fichier chiffré, changer d’appareil'],
+  ['parametres', 'gear', 'Paramètres', 'Agenda, seuils, clinique, mot de passe'], ['sync', 'refresh', 'Synchronisation', 'Mêmes données sur téléphone et tablette (Google Drive)'], ['sauvegarde', 'cloud', 'Sauvegarde, export et import', 'Fichier chiffré, changer d’appareil'],
 ];
 export function Plus() {
   return <><Top title="Plus" />
     <div className="pad stack page" style={{ maxWidth: 760 }}><div className="list">{M.map(([k, i, l, s]) => <button key={k} className="item" onClick={() => go(k)}><span className="ava" style={{ '--c': 'var(--we)', width: 42, height: 42, color: 'var(--vert)', boxShadow: 'none' } as any}><Ic n={i} /></span><div className="b"><b>{l}</b><small>{s}</small></div><Ic n="right" s={18} /></button>)}</div>
-      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.0.2 · données stockées uniquement sur cet appareil, chiffrées.<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
+      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.1.0 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
 }
 const EVTS: [string, string][] = [['arrivee', 'Arrivée'], ['depart', 'Départ'], ['creneau', 'Début de promenade, déplacement ou rencontre'], ['acompte', 'Échéance d’acompte'], ['vaccin', 'Vaccin / vermifuge'], ['medicament', 'Médicament']];
 function RuleEditor({ r, onClose }: { r: any; onClose: () => void }) {
@@ -115,3 +117,61 @@ export function Sauvegarde() {
     </div></>;
 }
 export { typeOf, fr };
+
+// --- Synchronisation Google Drive ---
+export const useSync = () => useSyncExternalStore(sync.subscribe, sync.getEtat);
+const quand = (d?: string) => d ? new Date(d).toLocaleString('fr-BE', { dateStyle: 'long', timeStyle: 'short' }) : 'Jamais';
+const LIB: Record<string, [string, string]> = { ok: ['ok', 'À jour'], encours: ['info', 'En cours…'], auth: ['att', 'Reconnexion Google'], erreur: ['err', 'Erreur'], horsligne: ['mute', 'Hors connexion'], off: ['mute', 'Désactivée'] };
+export function Synchro() {
+  const e = useSync(); const { toast, confirm } = useUI();
+  const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [show, setShow] = useState(false), [busy, setBusy] = useState(''), [err, setErr] = useState('');
+  const [cid, setCid] = useState(gg.clientId()), [tech, setTech] = useState(!gg.clientId());
+  const on = e.statut !== 'off';
+  const connect = async () => {
+    setErr(''); if (pw.length < 8) return setErr('8 caractères au minimum.'); if (pw2 !== pw) return setErr('Les deux mots de passe ne correspondent pas.');
+    try { await sync.connecter(pw, setBusy); setPw(''); setPw2(''); toast('Synchronisation activée'); } catch (x: any) { setErr(x.message); }
+    setBusy('');
+  };
+  const now = async () => { setErr(''); try { await sync.synchroniser({ force: true, interactif: true, onStep: setBusy }); toast('Synchronisation terminée'); } catch (x: any) { setErr(x.message); } setBusy(''); };
+  const off = async () => { if (await confirm({ title: 'Arrêter la synchronisation sur cet appareil ?', text: 'Les données restent sur cet appareil et sur Google Drive. Les modifications ne seront plus partagées avec ton autre appareil.', ok: 'Déconnecter' })) { await sync.deconnecter(); toast('Synchronisation arrêtée sur cet appareil'); } };
+  const [k, l] = LIB[e.statut] || LIB.off;
+  return <><Top backTo title="Synchronisation" />
+    <div className="pad stack page" style={{ maxWidth: 680 }}>
+      <div className="card"><h3><Ic n="refresh" s={20} />Mêmes données sur le téléphone et la tablette</h3>
+        <p className="small muted" style={{ marginTop: 0 }}>Les données (fiches, photos, réservations, décomptes, comptabilité) sont copiées dans un espace caché de <b>ton Google Drive</b>, réservé à l’application et chiffré : Google ne peut pas les lire. Chaque appareil connecté récupère automatiquement les modifications des autres : à l’ouverture, quelques secondes après chaque modification, au retour dans l’application, et dès que la connexion Internet revient.</p></div>
+      {on ? <div className="card stack">
+        <div className="row sb"><div><b>{e.email || 'Compte Google'}</b><div className="small muted">Dernière synchronisation : {quand(e.derniere)}</div></div><Badge k={k}>{l}</Badge></div>
+        {e.attente && e.statut !== 'encours' && <div className="warn info small">Des modifications de cet appareil attendent d’être envoyées.</div>}
+        {e.progres && <div className="small muted">{e.progres}</div>}
+        {e.message && e.statut !== 'ok' && <div className={'warn small ' + (e.statut === 'erreur' ? 'err' : '')}>{e.message}</div>}
+        <button className="btn block" disabled={!!busy} onClick={now}><Ic n="refresh" s={18} />Synchroniser maintenant</button>
+        <button className="btn ghost block" disabled={!!busy} onClick={off}>Se déconnecter sur cet appareil</button>
+      </div> : <div className="card">
+        <h3>Activer sur cet appareil</h3>
+        <ol className="small" style={{ paddingLeft: 20, marginTop: 0 }}>
+          <li>Choisis un <b>mot de passe de synchronisation</b>. Sur ton deuxième appareil, il faudra entrer <b>exactement le même</b>. Le plus simple : le même que celui de l’application.</li>
+          <li>Touche « Se connecter à Google » et choisis ton compte Google. Si Google affiche « application non validée », touche <i>Continuer</i>.</li>
+          <li>Le premier appareil envoie ses données ; le second les récupère toutes (les deux se complètent, rien n’est effacé).</li></ol>
+        <T label="Mot de passe de synchronisation" type={show ? 'text' : 'password'} value={pw} onChange={setPw} autoComplete="new-password" />
+        <T label="Confirme" type={show ? 'text' : 'password'} value={pw2} onChange={setPw2} autoComplete="new-password" />
+        <label className="row small" style={{ marginBottom: 12 }}><input type="checkbox" checked={show} onChange={x => setShow(x.target.checked)} style={{ width: 22, height: 22 }} /> Afficher le mot de passe</label>
+        <div className="warn small" style={{ marginBottom: 10 }}>Note-le bien : sans lui, un nouvel appareil ne pourra pas récupérer les données de Google Drive.</div>
+        <button className="btn block" disabled={!!busy || !gg.clientId()} onClick={connect}><Ic n="cloud" s={18} />Se connecter à Google</button>
+        {!gg.clientId() && <p className="tiny muted">L’identifiant Google de l’application n’est pas encore réglé (voir « Réglage technique » ci-dessous).</p>}
+      </div>}
+      {busy && <div className="warn info" role="status">{busy}</div>}
+      {err && <div className="warn err" role="alert">{err}</div>}
+      <div className="card"><button className="row sb" style={{ width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', color: 'inherit' }} onClick={() => setTech(!tech)}><b>Réglage technique</b><span aria-hidden="true">{tech ? '▴' : '▾'}</span></button>
+        {tech && <><p className="small muted">ID client OAuth de l’application (Google Cloud › Google Auth Platform › Clients). Il se termine par « .apps.googleusercontent.com ».</p>
+          <T label="ID client Google" value={cid} onChange={setCid} />
+          <button className="btn ghost sm" onClick={() => { gg.setClientId(cid); setCid(gg.clientId()); toast(cid.trim() ? 'ID client enregistré' : 'ID client par défaut rétabli'); }}>Enregistrer</button></>}</div>
+    </div></>;
+}
+export function SyncBandeau() {
+  const e = useSync(); const [b, setB] = useState(false);
+  if (e.statut !== 'auth' && !(e.statut === 'erreur' && e.attente)) return null;
+  const go2 = async () => { setB(true); try { await sync.synchroniser({ interactif: true }); } catch { /* message affiché */ } setB(false); };
+  return <div className="warn info" style={{ borderRadius: 0, justifyContent: 'center', alignItems: 'center' }} role="status"><Ic n="refresh" s={18} />
+    {e.statut === 'auth' ? 'Synchronisation en pause : reconnecte-toi à Google.' : 'Synchronisation en échec : ' + (e.message || '')}
+    <button className="btn sm" disabled={b} onClick={go2}>Synchroniser</button></div>;
+}

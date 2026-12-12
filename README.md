@@ -5,6 +5,12 @@ Application installable (Android, Chrome) pour la gardienne : agenda, réservati
 - Toutes les données restent sur l'appareil, chiffrées (PBKDF2-SHA-256 600 000 itérations + AES-GCM 256) dans IndexedDB.
 - Hors connexion : service worker (Workbox) qui met en cache toute l'application.
 - Sauvegarde : fichier `.gardienne` chiffré par un mot de passe choisi à l'export.
+- Synchronisation (facultative) entre téléphone et tablette via le Google Drive de l'utilisatrice (espace caché `appDataFolder`, scope `drive.appdata`), sans serveur. Les données sont chiffrées avant l'envoi par une clé de synchro protégée par le mot de passe de synchronisation. Fusion enregistrement par enregistrement : le plus récent gagne, les suppressions sont tracées (`src/lib/merge.ts`, `src/lib/sync.ts`, `src/lib/google.ts`).
+
+## Synchronisation Google Drive : ID client
+Créer dans Google Cloud un ID client OAuth « Application Web » avec l'origine JavaScript `https://mrsebb-eng.github.io` et l'API Google Drive activée. L'ID se règle au choix :
+- dans `src/lib/google.ts` (`ID_CLIENT_DEFAUT`) ou par la variable `VITE_GOOGLE_CLIENT_ID` au moment du build ;
+- ou directement dans l'application : Plus › Synchronisation › Réglage technique.
 
 ## Développement
 ```

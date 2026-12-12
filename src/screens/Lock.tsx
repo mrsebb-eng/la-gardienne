@@ -26,6 +26,7 @@ export function Lock({ mode, onOpen }: { mode: 'new' | 'locked'; onOpen: () => v
         <label className="row small" style={{ marginBottom: 12 }}><input type="checkbox" checked={ok} onChange={e => setOk(e.target.checked)} style={{ width: 22, height: 22 }} /> J'ai noté mon mot de passe en lieu sûr</label></>}
       <label className="row small" style={{ marginBottom: 12 }}><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} style={{ width: 22, height: 22 }} /> Afficher le mot de passe</label>
       {err && <div className="warn err" role="alert" style={{ marginBottom: 10 }}>{err}</div>}
+      {mode === 'new' && <p className="tiny muted" style={{ marginTop: 0 }}>Deuxième appareil (tablette) ? Crée ton mot de passe, puis va dans Plus › Synchronisation pour récupérer toutes tes données.</p>}
       <button className="btn block" disabled={busy}>{busy ? 'Un instant…' : mode === 'new' ? 'Créer et commencer' : 'Ouvrir'}</button>
     </div>
   </form>;

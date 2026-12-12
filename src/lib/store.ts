@@ -64,11 +64,14 @@ export type Settings = typeof DEFAULT_SETTINGS;
 export const settings = (): Settings => ({ ...DEFAULT_SETTINGS, ...(get('settings', 'main') || {}) });
 export const saveSettings = (p: Partial<Settings>) => put('settings', { ...settings(), ...p });
 
+const OLD = '2000-01-01T00:00:00.000Z';
 export async function ensureDefaults() {
-  if (!get('settings', 'main')) await put('settings', DEFAULT_SETTINGS);
-  if (!all('types').length) for (const t of DEFAULT_TYPES) await put('types', t);
-  if (!all('tarifs').length) for (const t of DEFAULT_TARIFS) await put('tarifs', { ...t, effet: today() });
-  if (!all('rules').length) for (const r of DEFAULT_RULES) await put('rules', r);
+  // Horodatage ancien : sur un nouvel appareil, les réglages venus de la synchro l'emportent toujours sur ces valeurs par défaut
+  const d = (o: any) => db.putRaw(o.c, { ...o.r, created: OLD, updated: OLD });
+  if (!get('settings', 'main')) await d({ c: 'settings', r: DEFAULT_SETTINGS });
+  if (!all('types').length) for (const t of DEFAULT_TYPES) await d({ c: 'types', r: t });
+  if (!all('tarifs').length) for (const t of DEFAULT_TARIFS) await d({ c: 'tarifs', r: { ...t, effet: today() } });
+  if (!all('rules').length) for (const r of DEFAULT_RULES) await d({ c: 'rules', r });
 }
 export const types = (): Type[] => all<Type>('types').filter(t => !t.archive).sort((a, b) => a.ordre - b.ordre);
 export const typeOf = (id: string) => get<Type>('types', id) || DEFAULT_TYPES[0];

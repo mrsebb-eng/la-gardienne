@@ -14,12 +14,14 @@ import { JournalForm } from './screens/Journal';
 import { Decomptes, DecompteForm, DecompteView, Modele, Tarifs } from './screens/Decomptes';
 import { Compta, ComptaAnnee, PaiementForm, DepenseForm, Impayes, Km, Stats } from './screens/Compta';
 import { Videos, VideoDetail, Instagram } from './screens/Videos';
-import { Plus, Rappels, Parametres, Types, Sauvegarde } from './screens/Reglages';
+import { Plus, Rappels, Parametres, Types, Sauvegarde, Synchro, SyncBandeau } from './screens/Reglages';
+import { demarrer as demarrerSync } from './lib/sync';
+import { preload as preloadGoogle } from './lib/google';
 
 const NAV: [string, string, string, string[]][] = [
   ['agenda', 'cal', 'Agenda', ['agenda', 'resa', 'attente']], ['animaux', 'paw', 'Animaux', ['animaux', 'animal', 'urgence', 'journal']],
   ['maitres', 'users', 'Maîtres', ['maitres', 'maitre', 'contrat']], ['decomptes', 'doc', 'Décomptes', ['decomptes', 'decompte', 'modele', 'tarifs']],
-  ['plus', 'dots', 'Plus', ['plus', 'compta', 'paiement', 'depense', 'impayes', 'km', 'stats', 'videos', 'video', 'instagram', 'rappels', 'parametres', 'types', 'sauvegarde']],
+  ['plus', 'dots', 'Plus', ['plus', 'compta', 'paiement', 'depense', 'impayes', 'km', 'stats', 'videos', 'video', 'instagram', 'rappels', 'parametres', 'types', 'sauvegarde', 'sync']],
 ];
 function Routes() {
   useData(); const route = useRoute(); const wide = useWide();
@@ -39,7 +41,7 @@ function Routes() {
     compta: () => id === 'annee' ? <ComptaAnnee q={q} /> : <Compta q={q} />, paiement: () => <PaiementForm id={id === 'new' ? undefined : id} q={q} />,
     depense: () => <DepenseForm id={id === 'new' ? undefined : id} />, impayes: () => <Impayes />, km: () => <Km />, stats: () => <Stats />,
     videos: () => <Videos />, video: () => <VideoDetail id={id} />, instagram: () => <Instagram q={q} />,
-    plus: () => <Plus />, rappels: () => <Rappels q={q} />, parametres: () => <Parametres />, types: () => <Types />, sauvegarde: () => <Sauvegarde />,
+    plus: () => <Plus />, rappels: () => <Rappels q={q} />, parametres: () => <Parametres />, types: () => <Types />, sauvegarde: () => <Sauvegarde />, sync: () => <Synchro />,
   };
   useEffect(() => { window.scrollTo(0, 0); }, [path]);
   const page = (R[s[0]] || R.accueil)();
@@ -50,7 +52,7 @@ function Routes() {
       {NAV.map(([k, i, l]) => <button key={k} className={active === k ? 'on' : ''} aria-current={active === k ? 'page' : undefined} onClick={() => go(k)}><Ic n={i} /><span>{l}</span></button>)}
     </nav>
     <main className="main">{db.memoire && <div className="offline" style={{ background: 'var(--info)' }}>Aperçu : ce navigateur ne conserve pas les données. Installe l’application pour l’utiliser pour de vrai.</div>}{db.readonly && <div className="offline" style={{ background: 'var(--info)' }}>Appareil en lecture seule : les données ont été transférées sur un autre appareil.</div>}
-      <MajBandeau /><Offline />{page}</main>
+      <MajBandeau /><SyncBandeau /><Offline />{page}</main>
   </div>;
 }
 function MajBandeau() {
@@ -73,8 +75,8 @@ function Reminders() {
 }
 export default function App() {
   const [boot, setBoot] = useState<'loading' | 'new' | 'locked'>('loading'); const [splash, setSplash] = useState(true); const [open, setOpen] = useState(false);
-  useEffect(() => { Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(() => setBoot('new')); }, []);
-  const unlocked = async () => { await ensureDefaults(); await archiveAttentes(); setOpen(true); if (location.hash.length < 3) location.hash = '#/accueil'; };
+  useEffect(() => { preloadGoogle(); Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(() => setBoot('new')); }, []);
+  const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); if (location.hash.length < 3) location.hash = '#/accueil'; };
   return <UIProvider>
     {splash && <Splash ready={boot !== 'loading'} onDone={() => setSplash(false)} />}
     {boot !== 'loading' && (open ? <><Routes /><Reminders /></> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}

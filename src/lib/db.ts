@@ -40,6 +40,12 @@ export const data: Record<string, Record<string, any>> = {};
 const listeners = new Set<() => void>();
 export let version = 0;
 const notify = () => { version++; listeners.forEach(l => l()); };
+// Synchronisation : suivi des modifications locales et des suppressions (pierres tombales)
+const changeListeners = new Set<() => void>();
+export const onLocalChange = (l: () => void) => { changeListeners.add(l); return () => { changeListeners.delete(l); }; };
+const changed = () => changeListeners.forEach(l => l());
+export let tomb: Record<string, string> = {};
+async function addTomb(k: string) { tomb[k] = new Date().toISOString(); await metaSet('tomb', tomb); }
 export const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
 export const hasPassword = async () => !!(await metaGet('auth'));
@@ -65,6 +71,7 @@ export async function changePassword(oldPw: string, pw: string) {
 export const lock = () => { key = null; for (const c in data) delete data[c]; };
 async function loadAll() {
   readonly = !!(await metaGet('readonly'));
+  tomb = (await metaGet('tomb')) || {};
   for (const c in data) delete data[c];
   for (const [k, v] of await allEntries('recs')) {
     const i = k.indexOf('/'); const c = k.slice(0, i); const id = k.slice(i + 1);
@@ -80,23 +87,47 @@ export async function put(c: string, o: any): Promise<any> {
   const now = new Date().toISOString(); const rec: any = { ...o, id: o.id || uid(), updated: now }; rec.created ||= now;
   (data[c] ||= {})[rec.id] = rec; notify();
   const e = await encJSON(key!, rec); await tx('recs', 'readwrite', s => { s.put(e, `${c}/${rec.id}`); });
-  return rec;
+  changed(); return rec;
+}
+// Enregistrement tel quel (horodatage conservé) : valeurs par défaut et synchronisation
+export async function putRaw(c: string, rec: any, silent = true) {
+  (data[c] ||= {})[rec.id] = rec; notify();
+  const e = await encJSON(key!, rec); await tx('recs', 'readwrite', s => { s.put(e, `${c}/${rec.id}`); });
+  if (!silent) changed();
 }
 export async function del(c: string, id: string) {
   if (data[c]) delete data[c][id]; notify(); await tx('recs', 'readwrite', s => { s.delete(`${c}/${id}`); });
+  await addTomb(`${c}/${id}`); changed();
 }
+export async function delRaw(c: string, id: string) { if (data[c]) delete data[c][id]; notify(); await tx('recs', 'readwrite', s => { s.delete(`${c}/${id}`); }); }
+export async function setTomb(t: Record<string, string>) { tomb = t; await metaSet('tomb', tomb); }
 // Fichiers (photos, PDF, signatures)
 const urlCache: Record<string, string> = {};
 export async function putBlob(b: Blob, id = uid()) {
   const e = await encBytes(key!, await b.arrayBuffer()); await tx('blobs', 'readwrite', s => { s.put({ ...e, type: b.type }, id); });
-  urlCache[id] = URL.createObjectURL(b); return id;
+  urlCache[id] = URL.createObjectURL(b); changed(); return id;
 }
+export const blobIds = async () => (await allEntries('blobs')).map(([k]) => k);
+export async function getBlobBytes(id: string) { const v = await tx('blobs', 'readonly', s => s.get(id)); return v ? { type: v.type as string, bytes: await decBytes(key!, v) } : null; }
+export async function putBlobRaw(id: string, type: string, bytes: Uint8Array) { const e = await encBytes(key!, bytes); await tx('blobs', 'readwrite', s => { s.put({ ...e, type }, id); }); notify(); }
+export async function delBlobRaw(id: string) { delete urlCache[id]; await tx('blobs', 'readwrite', s => { s.delete(id); }); }
 export async function getBlob(id: string): Promise<Blob | null> {
   const v = await tx('blobs', 'readonly', s => s.get(id)); if (!v) return null;
   return new Blob([await decBytes(key!, v)], { type: v.type });
 }
 export async function blobURL(id?: string) { if (!id) return ''; if (urlCache[id]) return urlCache[id]; const b = await getBlob(id); return b ? (urlCache[id] = URL.createObjectURL(b)) : ''; }
-export async function delBlob(id?: string) { if (!id) return; delete urlCache[id]; await tx('blobs', 'readwrite', s => { s.delete(id); }); }
+export async function delBlob(id?: string) { if (!id) return; delete urlCache[id]; await tx('blobs', 'readwrite', s => { s.delete(id); }); await addTomb('_blob/' + id); changed(); }
+// Réglages de synchronisation : la clé de synchro est stockée chiffrée par la clé de l'appareil
+export async function getSync(): Promise<{ email: string; raw: Uint8Array; remoteVersion?: string; last?: string; dirty?: boolean } | null> {
+  const v = await metaGet('sync'); if (!v || !key) return null;
+  return { ...v, raw: await decBytes(key, v.k) };
+}
+export async function setSync(p: { email?: string; raw?: Uint8Array; remoteVersion?: string; last?: string; dirty?: boolean } | null) {
+  if (!p) return metaSet('sync', null);
+  const cur = (await metaGet('sync')) || {}; const { raw, ...rest } = p;
+  await metaSet('sync', { ...cur, ...rest, ...(raw ? { k: await encBytes(key!, raw) } : {}) });
+}
+export const syncConfigured = async () => !!(await metaGet('sync'));
 // Sauvegarde : tout en clair (déchiffré) pour réchiffrage par le mot de passe d'export
 export async function dumpAll() {
   const blobs: Record<string, { type: string; bytes: Uint8Array }> = {};
@@ -105,9 +136,12 @@ export async function dumpAll() {
 }
 export async function replaceAll(d: { data: Record<string, Record<string, any>>; blobs: Record<string, { type: string; bytes: Uint8Array }> }) {
   await tx('recs', 'readwrite', s => { s.clear(); }); await tx('blobs', 'readwrite', s => { s.clear(); });
+  const now = new Date().toISOString(); // ce qui n'est pas dans la sauvegarde est supprimé aussi sur les autres appareils
+  for (const c in data) for (const id in data[c]) if (!d.data[c]?.[id]) tomb[`${c}/${id}`] = now;
+  await metaSet('tomb', tomb);
   for (const id in urlCache) delete urlCache[id];
   for (const c in d.data) for (const id in d.data[c]) { const e = await encJSON(key!, d.data[c][id]); await tx('recs', 'readwrite', s => { s.put(e, `${c}/${id}`); }); }
   for (const id in d.blobs) { const e = await encBytes(key!, d.blobs[id].bytes); await tx('blobs', 'readwrite', s => { s.put({ ...e, type: d.blobs[id].type }, id); }); }
-  await loadAll();
+  await loadAll(); changed();
 }
 export const unlocked = () => !!key;
