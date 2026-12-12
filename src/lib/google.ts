@@ -2,7 +2,7 @@
 // Connexion Google (Google Identity Services, jeton d'accès) et appels à l'API Drive, espace caché appDataFolder.
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const LS_CLIENT = 'gardienne-google-client', LS_TOKEN = 'gardienne-google-token';
-const ID_CLIENT_DEFAUT = '';
+const ID_CLIENT_DEFAUT = '722830059030-4r9gsetfko0a7hgp10uki1koqv7hhcm9.apps.googleusercontent.com';
 export const clientId = () => (localStorage.getItem(LS_CLIENT) || import.meta.env.VITE_GOOGLE_CLIENT_ID || ID_CLIENT_DEFAUT).trim();
 export const setClientId = (v: string) => { if (v.trim()) localStorage.setItem(LS_CLIENT, v.trim()); else localStorage.removeItem(LS_CLIENT); tc = null; };
 
