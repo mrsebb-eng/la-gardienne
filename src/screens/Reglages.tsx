@@ -11,7 +11,7 @@ import { share, download, pick } from '../lib/files';
 import { MajButton } from './Accueil';
 import { igConnected } from '../lib/instagram';
 const M: [string, string, string, string][] = [
-  ['compta', 'euro', 'Comptabilité', 'Encaissé, dépenses, solde du mois'], ['impayes', 'alert', 'Impayés', 'Acomptes et soldes en retard'], ['km', 'car', 'Kilométrage', 'Déplacements et promenades'], ['stats', 'chart', 'Statistiques', 'Chiffre d’affaires, clients fidèles'],
+  ['compta', 'euro', 'Comptabilité', 'Encaissé, dépenses, solde du mois'], ['impayes', 'alert', 'Impayés', 'Acomptes et soldes en retard'], ['km', 'car', 'Kilométrage', 'Déplacements et promenades'], ['stats', 'chart', 'Rapports et statistiques', 'Revenus, occupation, meilleurs clients, export PDF / Excel'],
   ['videos', 'video', 'Vidéos pub', 'Tes vidéos et Reels Instagram'], ['attente', 'wait', 'Liste d’attente', 'Demandes à placer'], ['rappels', 'bell', 'Rappels et notifications', 'Du jour, à venir, programmés'],
   ['tarifs', 'euro', 'Tarifs', 'Prix et tranches horaires'], ['modele', 'doc', 'Modèle de décompte', 'Coordonnées, IBAN, mentions'], ['types', 'list', 'Types de prestation', 'Icônes et libellés'],
   ['parametres', 'gear', 'Paramètres', 'Agenda, seuils, clinique, mot de passe'], ['sync', 'refresh', 'Synchronisation', 'Mêmes données sur téléphone et tablette (Google Drive)'], ['sauvegarde', 'cloud', 'Sauvegarde, export et import', 'Fichier chiffré, changer d’appareil'],

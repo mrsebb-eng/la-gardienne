@@ -110,18 +110,4 @@ export function Km() {
       <ExportBtns periode={y} />
     </div></>;
 }
-export function Stats() {
-  const y = +today().slice(0, 4); const pays = all('paiements'); const v = (yy: number) => Array.from({ length: 12 }, (_, i) => sum(pays.filter(inM(`${yy}-${String(i + 1).padStart(2, '0')}`))));
-  const a = v(y), b = v(y - 1); const max = Math.max(1, ...a, ...b);
-  const fid: Record<string, number> = {}; for (const r of reservations().filter(r => r.statut !== 'annulee' && r.maitreId)) fid[r.maitreId] = (fid[r.maitreId] || 0) + 1;
-  const top = Object.entries(fid).sort((x, z) => z[1] - x[1]).slice(0, 8);
-  const occ = Array.from({ length: 12 }, (_, i) => reservations().filter(r => r.statut !== 'annulee' && r.debut.startsWith(`${y}-${String(i + 1).padStart(2, '0')}`)).length); const mo = Math.max(1, ...occ);
-  return <><Top backTo title="Statistiques" />
-    <div className="pad stack page" style={{ maxWidth: 860 }}>
-      <div className="card"><h3>Chiffre d’affaires {y} comparé à {y - 1}</h3><div className="row tiny"><span><i className="sw" style={{ background: 'var(--vert)' }} /> {y} : {eur(sum(a.map(x => ({ montant: x }))))}</span><span><i className="sw" style={{ background: 'var(--til)' }} /> {y - 1} : {eur(sum(b.map(x => ({ montant: x }))))}</span></div>
-        <div className="bars" role="img" aria-label="Comparaison mois par mois">{a.map((x, i) => <div key={i}><div style={{ display: 'flex', gap: 2, alignItems: 'flex-end', height: '100%', width: '100%' }}><i className="prev" style={{ height: `${b[i] / max * 100}%` }} /><i style={{ height: `${x / max * 100}%` }} /></div>{MOIS[i].slice(0, 3)}</div>)}</div></div>
-      <div className="card"><h3>Clients fidèles</h3>{top.length ? top.map(([id, n]) => <div key={id} className="row sb small" style={{ padding: '4px 0' }}><button className="lnk" onClick={() => go('maitre/' + id)}>{nomMaitre(maitre(id))}</button><b>{n} réservation{n > 1 ? 's' : ''}</b></div>) : <p className="muted small">Pas encore de données.</p>}</div>
-      <div className="card"><h3>Mois chargés ({y})</h3><div className="bars" style={{ height: 110 }}>{occ.map((x, i) => <div key={i}>{x > 0 && <span>{x}</span>}<i style={{ height: `${x / mo * 100}%`, background: 'var(--til)' }} />{MOIS[i].slice(0, 3)}</div>)}</div></div>
-    </div></>;
-}
 export { addDays, Seg, Fab };

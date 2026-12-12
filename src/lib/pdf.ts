@@ -24,7 +24,7 @@ async function script(text: string, color = '#9BB835', px = 64) {
   const y = c.getContext('2d')!; y.font = `${px}px Yellowtail`; y.fillStyle = color; y.textBaseline = 'middle'; y.fillText(text, 10, c.height / 2);
   return { url: c.toDataURL('image/png'), ratio: c.width / c.height };
 }
-async function entete(doc: jsPDF, variant: 'carre' | 'noir' = 'carre') {
+export async function entete(doc: jsPDF, variant: 'carre' | 'noir' = 'carre') {
   const s = settings();
   doc.addImage(await toDataURL(variant === 'carre' ? './logo-carre.jpg' : './logo-noir.jpg'), 'JPEG', 15, 12, 34, 34);
   const n = await script('La Gardienne de vos Compagnons', variant === 'carre' ? '#5C7A12' : '#333333');
