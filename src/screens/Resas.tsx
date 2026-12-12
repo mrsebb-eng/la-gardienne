@@ -6,6 +6,7 @@ import { today, addDays, range, fr, frLong, heure, frCourt } from '../lib/dates'
 import { eur, total, partLabel } from '../lib/pricing';
 import { computeRappels } from '../lib/notifs';
 import { share, waLink } from '../lib/files';
+import { conflits } from '../lib/relations';
 
 export function AnimalPicker({ value, onChange, maitreId, setMaitre }: { value: string[]; onChange: (v: string[]) => void; maitreId?: string; setMaitre?: (m: string) => void }) {
   const [q, setQ] = useState(''); const list = animaux().filter(a => !q || (a.nom + ' ' + nomMaitre(maitreDe(a))).toLowerCase().includes(q.toLowerCase()));
@@ -31,8 +32,17 @@ export function Controles({ r }: { r: any }) {
   }
   if (r.debut) { const over = range(r.debut, r.fin || r.debut).map(d => [d, presents(d, r.id).filter(a => !r.animaux.includes(a)).length + r.animaux.length] as const).filter(([, n]) => n >= s.seuilCapacite);
     if (over.length) out.push(<div key="cap" className="warn err"><Ic n="alert" s={18} /><div>Capacité : {over.length === 1 ? `le ${fr(over[0][0])}` : `${over.length} jours (du ${fr(over[0][0])} au ${fr(over.at(-1)![0])})`} atteignent {Math.max(...over.map(o => o[1]))} animaux présents (seuil : {s.seuilCapacite}). Tu peux quand même enregistrer.</div></div>); }
+  for (const w of Ententes({ r })) out.push(w);
   const m = maitre(r.maitreId); if (m && !all('contrats').some(c => c.maitreId === m.id)) out.push(<div key="ct" className="warn info"><Ic n="sign" s={18} />{nomMaitre(m)} n’a pas encore signé le contrat.</div>);
   return <>{out}</>;
+}
+/** Alerte quand deux animaux qui ne s'entendent pas sont présents le même jour (dans cette réservation ou une autre). */
+export function Ententes({ r }: { r: any }): JSX.Element[] {
+  if (!r.debut || !(r.animaux || []).length) return [];
+  const paires = new Map<string, { x: string; y: string; jours: string[] }>();
+  for (const d of range(r.debut, r.fin || r.debut)) for (const [x, y] of conflits([...(r.animaux || []), ...presents(d, r.id)], r.animaux)) {
+    const k = [x, y].sort().join('|'); const p = paires.get(k) || { x, y, jours: [] }; p.jours.push(d); paires.set(k, p); }
+  return [...paires.values()].map(p => <div key={'ent' + p.x + p.y} className="warn err"><Ic n="alert" s={18} /><div>{animal(p.x)?.nom} et {animal(p.y)?.nom} ne s’entendent pas : présents ensemble {p.jours.length === 1 ? `le ${fr(p.jours[0])}` : `${p.jours.length} jours (du ${fr(p.jours[0])} au ${fr(p.jours.at(-1)!)})`}.</div></div>);
 }
 export function ResaForm({ id, q }: { id?: string; q: URLSearchParams }) {
   const ex = id ? get('resas', id) : null; const { toast } = useUI(); const d0 = q.get('d') || today();
@@ -90,6 +100,7 @@ export function ResaDetail({ id }: { id: string }) {
   return <>
     <Top backTo title={`${t.icon} ${t.label}`} sub={r.anonyme ? 'Client effacé' : r.animaux.map((a: string) => animal(a)?.nom).join(', ')} actions={<button className="ib" aria-label="Modifier" onClick={() => go(`resa/${id}/edit`)}><Ic n="edit" /></button>} />
     <div className="pad stack page" style={{ maxWidth: 760 }}>
+      {r.statut !== 'annulee' && Ententes({ r })}
       <div className="row"><Badge k={r.statut === 'annulee' ? 'err' : r.statut === 'demandee' ? 'att' : r.statut === 'terminee' ? 'mute' : 'ok'}>{STATUTS[r.statut]}</Badge>{t.mode === 'jours' && <Badge k="info">{r.lieu === 'client' ? 'Chez le client' : 'À mon domicile'}</Badge>}{r.recurrenceId && <Badge k="mute">Récurrente</Badge>}</div>
       <div className="card"><div className="row">{r.animaux.map((a: string) => <button key={a} onClick={() => go('animal/' + a)}><Chip a={animal(a)} icon={t.icon} /></button>)}</div>
         <p style={{ marginBottom: 0 }}>{t.mode === 'jours' ? <>Arrivée <b>{frLong(r.debut)} à {heure(r.hDebut)}</b><br />Départ <b>{frLong(r.fin)} à {heure(r.hFin)}</b></> : <><b>{frLong(r.debut)}</b>, de {heure(r.hDebut)} à {heure(r.hFin)}</>}</p>

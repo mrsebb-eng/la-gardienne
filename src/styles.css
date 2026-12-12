@@ -120,3 +120,27 @@ h1,h2,h3{font-weight:800;margin:0;line-height:1.2}
 .lock .card{color:var(--txt);width:100%;max-width:420px;text-align:left}.lock h1{font-family:Yellowtail,cursive;font-weight:400;font-size:34px}
 .pwbar{height:6px;border-radius:9px;background:var(--bord);overflow:hidden;margin:-6px 0 10px}.pwbar i{display:block;height:100%}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* v1.2 : photo en grand, recadrage, code-barres, liens et étiquettes */
+.ava-zoom{display:inline-flex;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.ava-zoom img,.ava img{-webkit-touch-callout:none;-webkit-user-drag:none;user-select:none}
+.photos .ava-zoom{padding:0;border:0;background:none}
+.lightbox{position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;-webkit-touch-callout:none;user-select:none}
+.lightbox img{max-width:100%;max-height:calc(100% - 60px);object-fit:contain;border-radius:8px}
+.lightbox .lb-node{width:min(94vw,640px);background:#fff;border-radius:14px;padding:18px}
+.lightbox .lb-t{color:#fff;font-weight:700;margin-top:12px;font-size:17px}
+.lightbox .lb-x{position:absolute;top:10px;right:10px;color:#fff}
+.crop{position:relative;overflow:hidden;margin:0 auto;border-radius:16px;background:#111;touch-action:none;cursor:grab}
+.crop img{position:absolute;left:50%;top:50%;max-width:none;user-select:none;pointer-events:none}
+.crop-mask{position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 999px rgba(0,0,0,.5);pointer-events:none;outline:2px solid rgba(255,255,255,.85);outline-offset:-2px}
+.crop-sheet{max-width:420px}
+.barcode{display:block;width:100%;max-width:340px;height:auto}
+.barcode-btn{display:block;padding:8px 0 4px;background:none;border:0;width:100%}
+.lb-node .barcode{max-width:none}
+.tagc.mini{min-height:24px;padding:1px 8px;font-size:12px;margin:3px 4px 0 0}
+.tags-line{display:flex;flex-wrap:wrap}
+.item.lie{border-left:4px solid var(--til)}
+.item.lie:not(.lie-fin){border-bottom-style:dashed}
+.lie-tag{font-size:12px;color:var(--tilt);font-weight:700}
+.grp-h{padding:8px 14px 4px;font-size:12.5px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;color:var(--txt2);background:var(--fond)}
+.rel{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--bord)}
+.rel:last-child{border-bottom:0}.rel .b{flex:1;text-align:left}.rel small{display:block;color:var(--txt2)}

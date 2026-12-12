@@ -3,6 +3,7 @@ import * as db from './lib/db';
 import { ensureDefaults, archiveAttentes } from './lib/store';
 import { tick } from './lib/notifs';
 import { Splash } from './ui/Splash';
+import { Visionneuse } from './ui/photo';
 import { UIProvider, useRoute, go, Ic, Logo, useUI, useData, useWide } from './ui/kit';
 import { Lock } from './screens/Lock';
 import { Accueil } from './screens/Accueil';
@@ -53,6 +54,7 @@ function Routes() {
     </nav>
     <main className="main">{db.memoire && <div className="offline" style={{ background: 'var(--info)' }}>Aperçu : ce navigateur ne conserve pas les données. Installe l’application pour l’utiliser pour de vrai.</div>}{db.readonly && <div className="offline" style={{ background: 'var(--info)' }}>Appareil en lecture seule : les données ont été transférées sur un autre appareil.</div>}
       <MajBandeau /><SyncBandeau /><Offline />{page}</main>
+    <Visionneuse />
   </div>;
 }
 function MajBandeau() {

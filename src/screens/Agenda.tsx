@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Top, Ic, go, replace, Seg, Sheet, Ava, Fab, Dot, Toggle, Empty } from '../ui/kit';
 import { cap, monthGrid, today, holiday, dow, vacance, MOIS, JOURS_C, addDays, frLong, heure, toMin, parse, iso, fr } from '../lib/dates';
+import { conflits } from '../lib/relations';
 import { actives, covers, animal, typeOf, types, charge, settings, mouvements, presents, animaux, maitreDe, nomMaitre } from '../lib/store';
 import { textOn } from '../lib/colors';
 const filt = { types: [] as string[], animaux: [] as string[] };
@@ -47,10 +48,11 @@ export function DayView({ d }: { d: string }) {
   const ev: { h: string; r: any; l: string }[] = [];
   for (const r of items) { const t = typeOf(r.typeId); if (t.mode === 'creneau') ev.push({ h: r.hDebut, r, l: `${t.icon} ${t.label} (${heure(r.hDebut)}–${heure(r.hFin)})${r.lieu === 'client' || r.typeId === 'deplacement' ? ' · chez le client' : ''}` });
     else { if (r.debut === d) ev.push({ h: r.hDebut, r, l: `Arrivée ${t.icon}` }); if ((r.fin || r.debut) === d) ev.push({ h: r.hFin, r, l: `Départ ${t.icon}` }); } }
-  ev.sort((a, b) => toMin(a.h) - toMin(b.h)); const pr = presents(d).map(animal).filter(Boolean); const h = holiday(d), v = vacance(d, s.vacancesExtra);
+  ev.sort((a, b) => toMin(a.h) - toMin(b.h)); const pr = presents(d).map(animal).filter(Boolean); const mal = conflits(pr.map(a => a.id)); const h = holiday(d), v = vacance(d, s.vacancesExtra);
   return <div className="pad stack">
     <div className="row">{h && <span className="badge" style={{ background: 'var(--fer)', color: 'var(--fert)' }}>Férié : {h}</span>}{v && <span className="badge info">{v}</span>}
       <span className={'badge ' + (charge(d) === 'complet' ? 'err' : charge(d) === 'charge' ? 'att' : 'ok')}>{pr.length} {pr.length > 1 ? 'animaux' : 'animal'} · {mv.length}/{s.maxMouvements} mouvements</span></div>
+    {mal.map(([x, y]) => <div key={x + y} className="warn err"><Ic n="alert" s={18} />{animal(x)?.nom} et {animal(y)?.nom} ne s’entendent pas et sont présents ce jour-là.</div>)}
     <div className="card"><h3><Ic n="clock" s={20} />Frise de la journée</h3>
       {ev.length ? <div className="list">{ev.map((e, i) => { const a = animal(e.r.animaux?.[0]); return <button key={i} className="item" onClick={() => go('resa/' + e.r.id)}>
         <b className="num" style={{ width: 54 }}>{heure(e.h)}</b><Ava a={a} s={36} /><div className="b"><b>{e.r.animaux.map((x: string) => animal(x)?.nom).join(', ')}</b><small>{e.l} · {nomMaitre(maitreDe(a))}</small></div></button>; })}</div> : <Empty icon="cal">Rien de prévu ce jour-là.</Empty>}

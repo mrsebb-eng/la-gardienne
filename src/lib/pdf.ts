@@ -4,6 +4,7 @@ import { settings, animal, maitre, nomMaitre, maitreDe, faceOf } from './store';
 import { eur } from './pricing';
 import { fr, frLong, JOURS } from './dates';
 import { getBlob } from './db';
+import { barres, nettoyerPuce } from './barcode';
 const VERT = [6, 86, 62] as const, PECHE = [248, 203, 173] as const, GRIS = [217, 217, 217] as const;
 const imgCache: Record<string, string> = {};
 async function toDataURL(src: string | Blob) {
@@ -84,6 +85,9 @@ export async function urgencePDF(a: any): Promise<File> {
     ['Assurance', a.assurance || '—'], ['Clinique de garde', [s.clinique.nom, s.clinique.tel, s.clinique.adresse].filter(Boolean).join(' · ') || '—'],
     ['Alimentation', [a.alimentation?.marque, a.alimentation?.quantite, a.alimentation?.horaires, a.alimentation?.interdits && 'Interdits : ' + a.alimentation.interdits].filter(Boolean).join(' · ') || '—'],
   ];
+  if (a.puce && nettoyerPuce(a.puce)) { const { bars, width } = barres(nettoyerPuce(a.puce)); const W = 50, x0 = 147, y0 = 134, u = W / width;
+    doc.setFillColor(0, 0, 0); for (const [x, w] of bars) doc.rect(x0 + x * u, y0, w * u, 14, 'F');
+    doc.setFontSize(9); doc.setTextColor(20); doc.text(nettoyerPuce(a.puce), x0 + W / 2, y0 + 18, { align: 'center' }); }
   autoTable(doc, { startY: 70, margin: { left: 15, right: 65 }, theme: 'grid', body: rows, bodyStyles: { fontSize: 10.5 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 40, fillColor: [245, 248, 238] } } });
   return new File([doc.output('blob')], `Urgence-${a.nom}.pdf`, { type: 'application/pdf' });
 }
