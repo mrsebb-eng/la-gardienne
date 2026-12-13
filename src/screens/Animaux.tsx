@@ -8,6 +8,8 @@ import { PALETTE, textOn, tooGreen, validHex } from '../lib/colors';
 import { compress, pick, share } from '../lib/files';
 import { fr, today, heure } from '../lib/dates';
 import { InjuryView } from './Journal';
+import { RaceField } from '../ui/RaceField';
+import { lireRace, racesDe } from '../lib/races';
 
 const TRIS: [string, string][] = [['nom', 'Nom'], ['maitre', 'Maître'], ['recent', 'Récents']];
 export function Animaux({ sel }: { sel?: string }) {
@@ -198,7 +200,7 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
     <div className="pad page" style={{ maxWidth: 760 }}>
       <div className="hero" style={{ marginBottom: 12 }}><AvaZoom a={a} s={84} /><div className="row"><button className="btn sm" onClick={() => photo(true)}><Ic n="cam" s={18} />Prendre une photo</button><button className="btn sm ghost" onClick={() => photo(false)}>Galerie</button>{a.photo && <button className="btn sm ghost" onClick={recadrer}><Ic n="edit" s={16} />Recadrer / zoomer</button>}</div></div>
       <T label="Nom *" value={a.nom} onChange={(v: string) => up({ nom: v })} />
-      <div className="g2"><Sel label="Espèce" value={a.espece} onChange={v => up({ espece: v })} opts={ESPECES.map(e => [e[0], e[1]])} /><T label="Race" value={a.race} onChange={(v: string) => up({ race: v })} /></div>
+      <div className="g2"><Sel label="Espèce" value={a.espece} onChange={v => { const r = lireRace(a.race, a.espece); up(r.mode === 'liste' && !racesDe(v).includes(r.race) ? { espece: v, race: '' } : { espece: v }); }} opts={ESPECES.map(e => [e[0], e[1]])} /><RaceField key={a.espece} espece={a.espece} value={a.race} onChange={v => up({ race: v })} /></div>
       <div className="g2"><Sel label="Sexe" value={a.sexe} onChange={v => up({ sexe: v })} opts={[['', '—'], ['Mâle', 'Mâle'], ['Femelle', 'Femelle']]} /><T label="Date de naissance" type="date" value={a.naissance} onChange={(v: string) => up({ naissance: v })} hint={a.naissance ? 'Âge : ' + age(a.naissance) : ''} /></div>
       <div className="g2"><Sel label="Stérilisé(e)" value={a.sterilise == null ? '' : a.sterilise ? '1' : '0'} onChange={v => up({ sterilise: v === '' ? null : v === '1' })} opts={[['', '—'], ['1', 'Oui'], ['0', 'Non']]} /><T label="N° de puce" value={a.puce} onChange={(v: string) => up({ puce: v })} inputMode="numeric" hint={a.puce ? 'Le code-barres est créé automatiquement.' : ''} /></div>
       <div className="field"><span>Maître(s) *</span><div>{maitres().map(m => { const on = a.maitres.includes(m.id); return <button key={m.id} type="button" className={'tagc' + (on ? ' on' : '')} aria-pressed={on} onClick={() => up({ maitres: on ? a.maitres.filter((x: string) => x !== m.id) : [...a.maitres, m.id] })}>{nomMaitre(m)}</button>; })}
