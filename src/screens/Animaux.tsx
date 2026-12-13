@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Top, Ic, go, back, replace, T, Sel, Toggle, Seg, Ava, useUI, Badge, Empty, Fab, Img, Sheet, Dot } from '../ui/kit';
 import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, ESPECES, ETIQUETTES, age, couleurLibre, prochesDe, reservations, typeOf, STATUTS, settings } from '../lib/store';
-import { get, all, put, putBlob, del, delBlob, getBlob } from '../lib/db';
+import { get, all, put, putBlob, del, delBlob, getBlob, blobIds } from '../lib/db';
 import { AvaZoom, PhotoZoom, Recadrage, PuceCodeBarres, type Cadrage } from '../ui/photo';
 import { LIENS, ENTENTES, liensDe, ententesDe, setLien, setEntente, grouperLies, etiquettesPerso } from '../lib/relations';
 import { PALETTE, textOn, tooGreen, validHex } from '../lib/colors';
@@ -35,7 +35,7 @@ export function Animaux({ sel }: { sel?: string }) {
           <button className={'item' + (sel === a.id ? ' sel' : '') + (groupe ? ' lie' : '') + (groupe && dernier ? ' lie-fin' : '')} onClick={() => go('animal/' + a.id)}>
             <AvaZoom a={a} s={48} /><div className="b"><b>{a.nom}</b><small>{[a.race || ESPECES.find(e => e[0] === a.espece)?.[1], age(a.naissance)].filter(Boolean).join(' · ')}</small>{tri !== 'maitre' && <small>{m}</small>}
               {lies.length > 0 && <span className="lie-tag">🔗 avec {lies.join(', ')}</span>}
-              {(a.etiquettes || []).length > 0 && <span className="tags-line">{a.etiquettes.slice(0, 4).map((e: string) => <span key={e} className="tagc mini">{e}</span>)}{a.etiquettes.length > 4 && <span className="tagc mini">+{a.etiquettes.length - 4}</span>}</span>}</div><Dot c={a.couleur} s={14} /></button></div>; })}</div>
+</div><Dot c={a.couleur} s={14} /></button></div>; })}</div>
         : <Empty>{arch ? 'Aucun animal archivé.' : q || esp ? 'Aucun animal ne correspond.' : 'Aucun animal pour l’instant. Ajoute le premier avec le bouton +.'}</Empty>}
     </div>
     <Fab label="Nouvel animal" onClick={() => go('animal/new')} /></>;
@@ -45,6 +45,18 @@ async function definirPhoto(aId: string, origId: string, rogne: Blob, cadrage: C
   const cur = animal(aId); if (!cur) return; const nid = await putBlob(rogne); const old = cur.photo;
   await put('animaux', { ...cur, photo: nid, photoOrig: origId, cadrage, galerie: (cur.galerie || []).includes(origId) ? cur.galerie : [...(cur.galerie || []), origId] });
   if (old && old !== origId && !(cur.galerie || []).includes(old)) await delBlob(old);
+}
+/** Retire des photos de la galerie. Si la photo de profil en fait partie, la suivante prend sa place (ou l'avatar par défaut). */
+export async function retirerPhotos(aId: string, ids: string[]) {
+  const cur = animal(aId); if (!cur || !ids.length) return; const S = new Set(ids);
+  const galerie = (cur.galerie || []).filter((p: string) => !S.has(p)); const morts = [...S];
+  const { photo, photoOrig, cadrage, ...reste } = cur; let maj: any = { ...cur, galerie };
+  if (S.has(photo) || (photoOrig && S.has(photoOrig))) {
+    if (photo && !S.has(photo) && !(cur.galerie || []).includes(photo)) morts.push(photo); // la version recadrée de la photo retirée
+    maj = { ...reste, galerie, ...(galerie[0] ? { photo: galerie[0] } : {}) };
+  }
+  await put('animaux', maj);
+  for (const p of new Set(morts)) await delBlob(p);
 }
 type CropReq = { blob: Blob; origId?: string; initial?: Cadrage; titre?: string; ok?: string } | null;
 function Relations({ a }: { a: any }) {
@@ -83,6 +95,12 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
   const choisirPrincipale = async (p: string) => { const b = await getBlob(p); if (!b) return toast('Photo introuvable sur cet appareil.'); setCrop({ blob: b, origId: p, initial: a.photoOrig === p ? a.cadrage : undefined, titre: 'Photo de profil', ok: 'Utiliser cette photo' }); };
   const ms = (a.maitres || []).map(maitre).filter(Boolean); const sa = a.sante || {}; const set = (t: string) => replace(`animal/${id}?tab=${t}`);
   const resas = reservations().filter(r => r.animaux?.includes(id)).sort((x, y) => y.debut.localeCompare(x.debut)); const j = all('journal').filter(x => x.animalId === id).sort((x, y) => (y.date + y.heure).localeCompare(x.date + x.heure));
+  const [choix, setChoix] = useState<string[] | null>(null);
+  const basculer = (p: string) => setChoix(c => c && (c.includes(p) ? c.filter(x => x !== p) : [...c, p]));
+  const supprimer = async () => { const n = choix?.length || 0; if (!n) return;
+    const profil = choix!.includes(a.photoOrig || a.photo) || choix!.includes(a.photo);
+    if (!await confirm({ title: n > 1 ? `Supprimer ces ${n} photos ?` : 'Supprimer cette photo ?', text: 'Elles seront retirées de la fiche, de cet appareil et de la synchronisation. C’est définitif.' + (profil ? ' La photo de profil en fait partie : la photo suivante la remplacera (ou l’illustration par défaut).' : ''), ok: 'Supprimer', danger: true })) return;
+    try { await retirerPhotos(id, choix!); setChoix(null); toast(n > 1 ? `${n} photos supprimées` : 'Photo supprimée'); } catch (e: any) { toast('Suppression impossible : ' + (e?.message || e)); } };
   const addPhotos = async () => { try { const fs = await pick('image/*', true); const ids: string[] = []; for (const f of fs) ids.push(await putBlob(await compress(f))); if (ids.length) { const cur = animal(id); await put('animaux', { ...cur, galerie: [...(cur.galerie || []), ...ids], photo: cur.photo || ids[0] }); toast(`${ids.length} photo(s) ajoutée(s)`); } } catch (e: any) { toast('Photo non enregistrée : ' + (e?.message || e)); } };
   return <>
     <Top backTo="animaux" title={a.nom} sub={nomMaitre(ms[0])} actions={<><button className="ib" aria-label="Fiche d’urgence" onClick={() => go('urgence/' + id)}><Ic n="sos" /></button><button className="ib" aria-label="Modifier" onClick={() => go(`animal/${id}/edit`)}><Ic n="edit" /></button></>} />
@@ -94,9 +112,12 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
         <div className="card"><h3>Identité</h3><Line k="Né(e) le" v={a.naissance && fr(a.naissance)} /><Line k="Stérilisé(e)" v={a.sterilise ? 'Oui' : a.sterilise === false ? 'Non' : ''} /><Line k="Puce" v={a.puce} /><PuceCodeBarres puce={a.puce} nom={a.nom} /><Line k="Assurance" v={a.assurance} /></div>
         <div className="card"><h3>Caractère</h3>{a.temperament ? <p style={{ marginTop: 0 }}>{a.temperament}</p> : <p className="muted small">Rien de noté.</p>}<div>{(a.etiquettes || []).map((e: string) => <span key={e} className="tagc on">{e}</span>)}</div></div>
         <Relations a={a} />
-        <div className="card"><h3>Photos</h3><p className="tiny muted" style={{ marginTop: -4 }}>Touche une photo pour en faire la photo de profil (avec recadrage). Appui long : en grand.</p><div className="photos">{(a.galerie || []).map((p: string) => <PhotoZoom key={p} id={p} titre={a.nom} onTap={() => choisirPrincipale(p)} />)}
-          <button className="add" aria-label="Ajouter des photos" onClick={addPhotos}><Ic n="cam" /></button></div>
-          {a.photo && <button className="btn sm ghost" style={{ marginTop: 10 }} onClick={() => choisirPrincipale(a.photoOrig || a.photo)}><Ic n="edit" s={16} />Recadrer la photo de profil</button>}</div>
+        <div className="card"><div className="row sb"><h3>Photos</h3>{(a.galerie || []).length > 0 && (choix ? <button className="lnk small" onClick={() => setChoix(null)}>Annuler</button> : <button className="lnk small" onClick={() => setChoix([])}>Sélectionner</button>)}</div>
+          <p className="tiny muted" style={{ marginTop: -4 }}>{choix ? 'Touche les photos à supprimer.' : 'Touche une photo pour en faire la photo de profil (avec recadrage). Appui long : en grand.'}</p>
+          <div className={'photos' + (choix ? ' choix' : '')}>{(a.galerie || []).map((p: string) => { const on = !!choix?.includes(p); return <span key={p} className={'ph' + (on ? ' on' : '')} role={choix ? 'checkbox' : undefined} aria-checked={choix ? on : undefined}><PhotoZoom id={p} titre={a.nom} onTap={() => choix ? basculer(p) : choisirPrincipale(p)} />{choix && <span className="coche" aria-hidden="true">{on && <Ic n="check" s={16} />}</span>}</span>; })}
+          {!choix && <button className="add" aria-label="Ajouter des photos" onClick={addPhotos}><Ic n="cam" /></button>}</div>
+          {choix ? <div className="row" style={{ marginTop: 10 }}><button className="btn sm danger" disabled={!choix.length} onClick={supprimer}><Ic n="trash" s={16} />Supprimer{choix.length ? ` (${choix.length})` : ''}</button>{choix.length < (a.galerie || []).length && <button className="btn sm ghost" onClick={() => setChoix([...(a.galerie || [])])}>Tout sélectionner</button>}</div>
+          : a.photo && <button className="btn sm ghost" style={{ marginTop: 10 }} onClick={() => choisirPrincipale(a.photoOrig || a.photo)}><Ic n="edit" s={16} />Recadrer la photo de profil</button>}</div>
         <div className="card"><h3>Maître{ms.length > 1 ? 's' : ''}</h3>{ms.map((m: any) => <div key={m.id} className="row sb" style={{ padding: '4px 0' }}><button className="lnk" onClick={() => go('maitre/' + m.id)}>{nomMaitre(m)}</button>
           <div className="row">{m.tels?.[0] && <a className="ib" style={{ color: 'var(--vert)' }} href={'tel:' + m.tels[0]} aria-label={'Appeler ' + nomMaitre(m)}><Ic n="phone" /></a>}{m.email && <a className="ib" style={{ color: 'var(--vert)' }} href={'mailto:' + m.email} aria-label="E-mail"><Ic n="mail" /></a>}</div></div>)}</div>
         <div className="row"><button className="btn" onClick={() => go('resa/new?a=' + id)}><Ic n="cal" s={18} />Réserver</button><button className="btn ghost" onClick={async () => { await put('animaux', { ...a, archive: !a.archive }); toast(a.archive ? 'Animal réactivé' : 'Animal archivé, sa couleur est libérée'); }}><Ic n="archive" s={18} />{a.archive ? 'Réactiver' : 'Archiver'}</button></div>
@@ -157,7 +178,10 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
   const save = async () => {
     if (!a.nom.trim()) return toast('Le nom est obligatoire.'); if (!a.maitres.length) return toast('Choisis au moins un maître.');
     const ch = ex ? Object.keys(LABELS).filter(k => JSON.stringify(ex[k]) !== JSON.stringify(a[k])).map(k => LABELS[k]) : ['création de la fiche'];
-    const s = await put('animaux', { ...a, historique: [...(a.historique || []), ...(ch.length ? [{ date: new Date().toISOString(), champs: ch.join(', ') }] : [])] });
+    // Photos supprimées pendant que le formulaire (ou son brouillon) était ouvert : on ne les remet pas
+    const ok = new Set(await blobIds()); const cur = ex && animal(ex.id); let fix: any = { galerie: (a.galerie || []).filter((p: string) => ok.has(p)) };
+    if (a.photo && !ok.has(a.photo)) fix = { ...fix, photo: cur?.photo || fix.galerie[0], photoOrig: cur?.photoOrig, cadrage: cur?.cadrage };
+    const s = await put('animaux', { ...a, ...fix, historique: [...(a.historique || []), ...(ch.length ? [{ date: new Date().toISOString(), champs: ch.join(', ') }] : [])] });
     try { sessionStorage.removeItem(dk); } catch { /* */ } toast('Fiche enregistrée'); go('animal/' + s.id);
   };
   const list = (k: 'traitements' | 'vaccins' | 'vermifuges', fields: [string, string, string?][]) => <>{(a.sante[k] || []).map((x: any, i: number) => <div key={i} className="card" style={{ marginBottom: 8, padding: 10 }}>

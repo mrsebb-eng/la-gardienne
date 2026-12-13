@@ -154,3 +154,7 @@ h1,h2,h3{font-weight:800;margin:0;line-height:1.2}
 .bars .st-col{flex:1 1 auto;flex-direction:row;align-items:flex-end;justify-content:center;gap:2px;width:100%;height:auto;min-height:0}.st-col i{flex:1;max-width:28px}
 .st-h{display:flex;flex-direction:column;gap:9px}.st-track{height:10px;background:var(--we);border-radius:99px;overflow:hidden;margin-top:3px}.st-track i{display:block;height:100%;border-radius:99px;min-width:3px}
 .st-scroll{overflow-x:auto}.st-scroll .tbl{min-width:320px}
+.photos .ph{position:relative;display:inline-flex}
+.photos.choix .ph img{opacity:.85}.photos.choix .ph.on img{opacity:1;outline:3px solid var(--err);outline-offset:-3px}
+.photos .coche{position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;background:#fff;border:2px solid var(--bord);display:grid;place-items:center;pointer-events:none}
+.photos .ph.on .coche{background:var(--err);border-color:var(--err);color:#fff}
