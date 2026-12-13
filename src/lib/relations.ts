@@ -53,3 +53,4 @@ export function grouperLies<T extends { id: string }>(list: T[]): { a: T; groupe
 }
 /** Étiquettes personnalisées (collection synchronisée). */
 export const etiquettesPerso = () => all('etiquettes').map((e: any) => e.nom as string).filter(Boolean).sort((a, b) => a.localeCompare(b, 'fr'));
+export const maladiesPerso = () => all('maladies').map((e: any) => e.nom as string).filter(Boolean).sort((a, b) => a.localeCompare(b, 'fr'));

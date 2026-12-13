@@ -78,7 +78,7 @@ export async function urgencePDF(a: any): Promise<File> {
   doc.setFontSize(20); doc.setTextColor(194, 59, 42); doc.text(`Fiche d'urgence : ${a.nom}`, 15, 62);
   if (a.photo) { const b = await getBlob(a.photo); if (b) { const j = await jpegOf(b); const w = 45, h = w * j.h / j.w; doc.addImage(j.url, 'JPEG', 150, 68, w, Math.min(h, 60)); } }
   const sa = a.sante || {}; const rows = [
-    ['Espèce / race', `${a.espece || ''} ${a.race ? '· ' + a.race : ''}`], ['Puce', a.puce || '—'], ['Allergies', sa.allergies || 'Aucune connue'],
+    ['Espèce / race', `${a.espece || ''} ${a.race ? '· ' + a.race : ''}`], ['Puce', a.puce || '—'], ['Maladies', [(sa.maladies || []).join(', '), sa.maladiesNote].filter(Boolean).join('\n') || 'Aucune connue'], ['Allergies', sa.allergies || 'Aucune connue'],
     ['Traitements', (sa.traitements || []).map((t: any) => `${t.med} ${t.dose || ''} ${t.horaires || ''}`).join('\n') || 'Aucun'],
     ['Vétérinaire', [sa.veto?.nom, sa.veto?.tel, sa.veto?.adresse].filter(Boolean).join(' · ') || '—'],
     ['Maître', [nomMaitre(m), m?.tels?.[0]].filter(Boolean).join(' · ')], ["Contact d'urgence", [m?.urgence?.nom, m?.urgence?.tel].filter(Boolean).join(' · ') || '—'],

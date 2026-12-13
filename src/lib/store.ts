@@ -9,6 +9,7 @@ export const ESPECES: [string, string, string][] = [ // clé, libellé, illustra
   ['rongeur', 'Rongeur', 'hamster'], ['cheval', 'Cheval', 'horse-face'], ['reptile', 'Reptile', 'lizard'], ['tortue', 'Tortue', 'turtle'], ['autre', 'Autre', 'paw-prints']];
 export const BODY: Record<string, string> = { chien: 'dog', chat: 'cat', oiseau: 'bird', lapin: 'rabbit', rongeur: 'mouse', cheval: 'horse', reptile: 'lizard', tortue: 'turtle', autre: 'dog' };
 export const faceOf = (esp: string) => ESPECES.find(e => e[0] === esp)?.[2] || 'paw-prints';
+export const MALADIES = ['Cardiaque', 'Cancer', 'Diabète', 'Arthrose', 'Épilepsie', 'Insuffisance rénale', 'Allergies', 'Problèmes de peau', 'Hypothyroïdie', 'Dysplasie de la hanche', 'Problèmes digestifs', 'Otites à répétition', 'Problèmes oculaires', 'Incontinence', 'Leishmaniose'];
 export const ETIQUETTES = ['Sociable avec les chiens', 'Sociable avec les chats', 'Sociable avec les enfants', 'Peureux', 'Tire en laisse', 'Joueur', 'Calme', 'Fugueur', 'Réactif aux bruits', 'Mange vite'];
 export const MODES_PAIEMENT = ['Espèces', 'Virement', 'Payconiq / Bancontact', 'Autre'];
 export const CATS_DEPENSE = ['Nourriture', 'Essence', 'Matériel', 'Vétérinaire', 'Assurance', 'Publicité', 'Autre'];

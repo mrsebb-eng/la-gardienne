@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Top, Ic, go, back, replace, T, Sel, Toggle, Seg, Ava, useUI, Badge, Empty, Fab, Img, Sheet, Dot } from '../ui/kit';
-import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, ESPECES, ETIQUETTES, age, couleurLibre, prochesDe, reservations, typeOf, STATUTS, settings } from '../lib/store';
+import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, ESPECES, ETIQUETTES, MALADIES, age, couleurLibre, prochesDe, reservations, typeOf, STATUTS, settings } from '../lib/store';
 import { get, all, put, putBlob, del, delBlob, getBlob, blobIds } from '../lib/db';
 import { AvaZoom, PhotoZoom, Recadrage, PuceCodeBarres, type Cadrage } from '../ui/photo';
-import { LIENS, ENTENTES, liensDe, ententesDe, setLien, setEntente, grouperLies, etiquettesPerso } from '../lib/relations';
+import { LIENS, ENTENTES, liensDe, ententesDe, setLien, setEntente, grouperLies, etiquettesPerso, maladiesPerso } from '../lib/relations';
 import { PALETTE, textOn, tooGreen, validHex } from '../lib/colors';
 import { compress, pick, share } from '../lib/files';
 import { fr, today, heure } from '../lib/dates';
@@ -124,6 +124,7 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
       </>}
       {tab === 'sante' && <>
         <div className="card"><h3>Vétérinaire</h3><Line k="Nom" v={sa.veto?.nom} /><Line k="Adresse" v={sa.veto?.adresse} />{sa.veto?.tel && <a className="btn sm" href={'tel:' + sa.veto.tel} style={{ marginTop: 8 }}><Ic n="phone" s={18} />{sa.veto.tel}</a>}</div>
+        <div className="card"><h3>Maladies</h3>{(sa.maladies || []).length ? <div>{sa.maladies.map((m: string) => <span key={m} className="tagc on">{m}</span>)}</div> : <p className="muted small" style={{ margin: 0 }}>Aucune connue.</p>}{sa.maladiesNote && <p style={{ margin: '6px 0 0', whiteSpace: 'pre-wrap' }}>{sa.maladiesNote}</p>}</div>
         <div className="card"><h3>Allergies</h3><p style={{ margin: 0 }}>{sa.allergies || <span className="muted">Aucune connue</span>}</p></div>
         <div className="card"><h3>Traitements</h3>{(sa.traitements || []).length ? (sa.traitements).map((t: any, i: number) => <Line key={i} k={t.med} v={[t.dose, t.horaires].filter(Boolean).join(' · ') || '—'} />) : <p className="muted small">Aucun.</p>}</div>
         <div className="card"><h3>Alimentation</h3><Line k="Marque" v={a.alimentation?.marque} /><Line k="Quantité" v={a.alimentation?.quantite} /><Line k="Horaires" v={a.alimentation?.horaires} /><Line k="Interdits" v={a.alimentation?.interdits} /></div>
@@ -163,7 +164,7 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
   const dk = 'brouillon-animal-' + (id || 'new'); const [a, setA] = useState<any>(() => { try { const d = sessionStorage.getItem(dk); if (d) return JSON.parse(d); } catch { /* */ } return ex ? JSON.parse(JSON.stringify(ex)) : { nom: '', espece: 'chien', race: '', sexe: '', naissance: '', sterilise: null, puce: '', couleur: couleurLibre(), galerie: [], temperament: '', etiquettes: [], alimentation: {}, assurance: '', maitres: q.get('m') ? [q.get('m')] : [], sante: { veto: {}, allergies: '', traitements: [], vaccins: [], vermifuges: [] } }; });
   useEffect(() => { try { sessionStorage.setItem(dk, JSON.stringify(a)); } catch { /* */ } }, [a]);
   const [col, setCol] = useState(false); const up = (p: any) => setA((x: any) => ({ ...x, ...p })); const us = (p: any) => up({ sante: { ...a.sante, ...p } });
-  const [crop, setCrop] = useState<CropReq>(null); const [nouvelle, setNouvelle] = useState(''); const [gerer, setGerer] = useState(false);
+  const [crop, setCrop] = useState<CropReq>(null); const [nouvelle, setNouvelle] = useState(''); const [gerer, setGerer] = useState(false); const [nouvMal, setNouvMal] = useState(''); const [gererMal, setGererMal] = useState(false);
   const photo = async (capture: boolean) => { try { const [f] = await pick('image/*', false, capture); if (!f) return; setCrop({ blob: await compress(f) }); } catch (e: any) { toast('Photo non chargée : ' + (e?.message || e)); } };
   const recadrer = async () => { const src = a.photoOrig || a.photo; const b = src && await getBlob(src); if (!b) return toast('Ajoute d’abord une photo.'); setCrop({ blob: b, origId: src, initial: a.photoOrig ? a.cadrage : undefined }); };
   const finCrop = async (b: Blob, c: Cadrage) => { const r = crop!; setCrop(null);
@@ -175,6 +176,10 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
   const toutesEtiq = useMemo(() => [...new Set([...ETIQUETTES, ...etiquettesPerso(), ...(a.etiquettes || [])])], [a.etiquettes, all('etiquettes').length]);
   const creerEtiq = async () => { const n = nouvelle.trim().replace(/\s+/g, ' '); if (!n) return; const exist = toutesEtiq.find(e => e.toLowerCase() === n.toLowerCase());
     try { if (!exist) await put('etiquettes', { nom: n }); const nom = exist || n; setA((x: any) => ({ ...x, etiquettes: (x.etiquettes || []).includes(nom) ? x.etiquettes : [...(x.etiquettes || []), nom] })); setNouvelle(''); } catch (e: any) { toast(String(e?.message || e)); } };
+  const mals: string[] = a.sante?.maladies || [];
+  const toutesMal = useMemo(() => [...new Set([...MALADIES, ...maladiesPerso(), ...mals])], [mals.join('|'), all('maladies').length]);
+  const creerMal = async () => { const n = nouvMal.trim().replace(/\s+/g, ' '); if (!n) return; const exist = toutesMal.find(e => e.toLowerCase() === n.toLowerCase());
+    try { if (!exist) await put('maladies', { nom: n }); const nom = exist || n; setA((x: any) => { const cur: string[] = x.sante?.maladies || []; return { ...x, sante: { ...x.sante, maladies: cur.includes(nom) ? cur : [...cur, nom] } }; }); setNouvMal(''); } catch (e: any) { toast(String(e?.message || e)); } };
   const save = async () => {
     if (!a.nom.trim()) return toast('Le nom est obligatoire.'); if (!a.maitres.length) return toast('Choisis au moins un maître.');
     const ch = ex ? Object.keys(LABELS).filter(k => JSON.stringify(ex[k]) !== JSON.stringify(a[k])).map(k => LABELS[k]) : ['création de la fiche'];
@@ -208,6 +213,10 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
       <div className="sec" id="sante">Santé</div>
       <div className="g2"><T label="Vétérinaire" value={a.sante.veto?.nom} onChange={(v: string) => us({ veto: { ...a.sante.veto, nom: v } })} /><T label="Téléphone du vétérinaire" type="tel" value={a.sante.veto?.tel} onChange={(v: string) => us({ veto: { ...a.sante.veto, tel: v } })} /></div>
       <T label="Adresse du vétérinaire" value={a.sante.veto?.adresse} onChange={(v: string) => us({ veto: { ...a.sante.veto, adresse: v } })} />
+      <div className="field"><span>Maladies</span><div>{toutesMal.map(e => { const on = mals.includes(e); return <button key={e} type="button" className={'tagc' + (on ? ' on' : '')} aria-pressed={on} onClick={() => us({ maladies: on ? mals.filter((x: string) => x !== e) : [...mals, e] })}>{e}</button>; })}</div>
+        <div className="row" style={{ marginTop: 4 }}><input placeholder="Autre maladie (à écrire)" value={nouvMal} onChange={e => setNouvMal(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); creerMal(); } }} aria-label="Autre maladie" style={{ flex: 1, minWidth: 180, minHeight: 44, border: '1.5px solid var(--bord)', borderRadius: 12, padding: '0 10px' }} />
+          <button type="button" className="btn sm" onClick={creerMal}><Ic n="plus" s={16} />Ajouter</button>{maladiesPerso().length > 0 && <button type="button" className="lnk small" onClick={() => setGererMal(true)}>Gérer mes maladies</button>}</div></div>
+      <T label="Remarques sur les maladies (suivi, symptômes…)" type="textarea" value={a.sante.maladiesNote} onChange={(v: string) => us({ maladiesNote: v })} />
       <T label="Allergies" value={a.sante.allergies} onChange={(v: string) => us({ allergies: v })} />
       <div className="field"><span>Traitements</span>{list('traitements', [['med', 'Médicament'], ['dose', 'Dose'], ['horaires', 'Horaires (ex. 8:00 20:00)']])}</div>
       <div className="g2"><T label="Croquettes / marque" value={a.alimentation?.marque} onChange={(v: string) => up({ alimentation: { ...a.alimentation, marque: v } })} /><T label="Quantité" value={a.alimentation?.quantite} onChange={(v: string) => up({ alimentation: { ...a.alimentation, quantite: v } })} /></div>
@@ -224,6 +233,10 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
       {all('etiquettes').sort((x: any, y: any) => x.nom.localeCompare(y.nom, 'fr')).map((e: any) => <div key={e.id} className="rel"><span className="tagc on">{e.nom}</span><span className="b" />
         <button className="ib" aria-label={'Supprimer ' + e.nom} onClick={async () => { try { await del('etiquettes', e.id); } catch (er: any) { toast(String(er?.message || er)); } }}><Ic n="x" s={18} /></button></div>)}
       <button className="btn block" style={{ marginTop: 12 }} onClick={() => setGerer(false)}>Fermer</button></Sheet>}
+    {gererMal && <Sheet title="Mes maladies" onClose={() => setGererMal(false)}><p className="small muted" style={{ marginTop: 0 }}>Supprimer une maladie la retire de la liste ; les fiches qui l’ont déjà la gardent.</p>
+      {all('maladies').sort((x: any, y: any) => x.nom.localeCompare(y.nom, 'fr')).map((e: any) => <div key={e.id} className="rel"><span className="tagc on">{e.nom}</span><span className="b" />
+        <button className="ib" aria-label={'Supprimer ' + e.nom} onClick={async () => { try { await del('maladies', e.id); } catch (er: any) { toast(String(er?.message || er)); } }}><Ic n="x" s={18} /></button></div>)}
+      <button className="btn block" style={{ marginTop: 12 }} onClick={() => setGererMal(false)}>Fermer</button></Sheet>}
   </>;
 }
 export function Urgence({ id }: { id: string }) {
@@ -235,7 +248,7 @@ export function Urgence({ id }: { id: string }) {
     <div className="pad stack page" style={{ maxWidth: 640 }}>
       <div className="hero"><AvaZoom a={a} s={120} /></div>
       <div className="card"><h2>{a.nom}</h2><div className="muted">{[a.espece, a.race, age(a.naissance)].filter(Boolean).join(' · ')}</div><Line k="Puce" v={a.puce || '—'} /><PuceCodeBarres puce={a.puce} nom={a.nom} /><Line k="Assurance" v={a.assurance || '—'} /></div>
-      <div className="card" style={{ borderColor: 'var(--err)' }}><h3 style={{ color: 'var(--err)' }}><Ic n="alert" s={20} />Allergies et traitements</h3><p style={{ margin: '0 0 6px' }}><b>Allergies :</b> {sa.allergies || 'aucune connue'}</p>
+      <div className="card" style={{ borderColor: 'var(--err)' }}><h3 style={{ color: 'var(--err)' }}><Ic n="alert" s={20} />Maladies, allergies et traitements</h3>{((sa.maladies || []).length > 0 || sa.maladiesNote) && <p style={{ margin: '0 0 6px' }}><b>Maladies :</b> {(sa.maladies || []).join(', ')}{sa.maladiesNote ? ((sa.maladies || []).length ? ' · ' : '') + sa.maladiesNote : ''}</p>}<p style={{ margin: '0 0 6px' }}><b>Allergies :</b> {sa.allergies || 'aucune connue'}</p>
         {(sa.traitements || []).map((t: any, i: number) => <div key={i}>• <b>{t.med}</b> {t.dose} {t.horaires}</div>)}{!(sa.traitements || []).length && <div className="muted">Aucun traitement</div>}</div>
       <div className="card"><h3>Appeler</h3><Call t={sa.veto?.tel} l={'Vétérinaire ' + (sa.veto?.nom || '')} /><Call t={m?.tels?.[0]} l={nomMaitre(m)} /><Call t={m?.urgence?.tel} l={'Urgence : ' + (m?.urgence?.nom || '')} /><Call t={s.clinique.tel} l={'Clinique de garde ' + (s.clinique.nom || '')} />
         {!sa.veto?.tel && !m?.tels?.[0] && <p className="muted small">Aucun numéro enregistré.</p>}{s.clinique.adresse && <p className="small muted">Clinique de garde : {s.clinique.adresse}</p>}</div>
