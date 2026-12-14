@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Top, Ic, go, back, replace, T, Sel, Toggle, Seg, Ava, useUI, Badge, Empty, Fab, Img, Sheet, Dot } from '../ui/kit';
-import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, ESPECES, ETIQUETTES, MALADIES, age, couleurLibre, prochesDe, reservations, typeOf, STATUTS, settings } from '../lib/store';
+import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, ESPECES, ETIQUETTES, MALADIES, age, couleurLibre, prochesDe, reservations, typeOf, STATUTS, settings, autresContacts } from '../lib/store';
 import { get, all, put, putBlob, del, delBlob, getBlob, blobIds } from '../lib/db';
 import { AvaZoom, PhotoZoom, Recadrage, PuceCodeBarres, type Cadrage } from '../ui/photo';
 import { LIENS, ENTENTES, liensDe, ententesDe, setLien, setEntente, grouperLies, etiquettesPerso, maladiesPerso } from '../lib/relations';
@@ -121,7 +121,8 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
           {choix ? <div className="row" style={{ marginTop: 10 }}><button className="btn sm danger" disabled={!choix.length} onClick={supprimer}><Ic n="trash" s={16} />Supprimer{choix.length ? ` (${choix.length})` : ''}</button>{choix.length < (a.galerie || []).length && <button className="btn sm ghost" onClick={() => setChoix([...(a.galerie || [])])}>Tout sélectionner</button>}</div>
           : a.photo && <button className="btn sm ghost" style={{ marginTop: 10 }} onClick={() => choisirPrincipale(a.photoOrig || a.photo)}><Ic n="edit" s={16} />Recadrer la photo de profil</button>}</div>
         <div className="card"><h3>Maître{ms.length > 1 ? 's' : ''}</h3>{ms.map((m: any) => <div key={m.id} className="row sb" style={{ padding: '4px 0' }}><button className="lnk" onClick={() => go('maitre/' + m.id)}>{nomMaitre(m)}</button>
-          <div className="row">{m.tels?.[0] && <a className="ib" style={{ color: 'var(--vert)' }} href={'tel:' + m.tels[0]} aria-label={'Appeler ' + nomMaitre(m)}><Ic n="phone" /></a>}{m.email && <a className="ib" style={{ color: 'var(--vert)' }} href={'mailto:' + m.email} aria-label="E-mail"><Ic n="mail" /></a>}</div></div>)}</div>
+          <div className="row">{m.tels?.[0] && <a className="ib" style={{ color: 'var(--vert)' }} href={'tel:' + m.tels[0]} aria-label={'Appeler ' + nomMaitre(m)}><Ic n="phone" /></a>}{m.email && <a className="ib" style={{ color: 'var(--vert)' }} href={'mailto:' + m.email} aria-label="E-mail"><Ic n="mail" /></a>}</div></div>)}
+          {ms.flatMap((m: any) => autresContacts(m)).filter(c => c.tel).map((c, i) => <div key={'c' + i} className="row sb small" style={{ padding: '2px 0' }}><span className="muted">{c.nom || 'Contact'} · {c.tel}</span><a className="ib" style={{ color: 'var(--vert)', width: 40, height: 40 }} href={'tel:' + c.tel} aria-label={'Appeler ' + (c.nom || c.tel)}><Ic n="phone" s={20} /></a></div>)}</div>
         <div className="row"><button className="btn" onClick={() => go('resa/new?a=' + id)}><Ic n="cal" s={18} />Réserver</button><button className="btn ghost" onClick={async () => { await put('animaux', { ...a, archive: !a.archive }); toast(a.archive ? 'Animal réactivé' : 'Animal archivé, sa couleur est libérée'); }}><Ic n="archive" s={18} />{a.archive ? 'Réactiver' : 'Archiver'}</button></div>
       </>}
       {tab === 'sante' && <>
@@ -252,7 +253,7 @@ export function Urgence({ id }: { id: string }) {
       <div className="card"><h2>{a.nom}</h2><div className="muted">{[a.espece, a.race, age(a.naissance)].filter(Boolean).join(' · ')}</div><Line k="Puce" v={a.puce || '—'} /><PuceCodeBarres puce={a.puce} nom={a.nom} /><Line k="Assurance" v={a.assurance || '—'} /></div>
       <div className="card" style={{ borderColor: 'var(--err)' }}><h3 style={{ color: 'var(--err)' }}><Ic n="alert" s={20} />Maladies, allergies et traitements</h3>{((sa.maladies || []).length > 0 || sa.maladiesNote) && <p style={{ margin: '0 0 6px' }}><b>Maladies :</b> {(sa.maladies || []).join(', ')}{sa.maladiesNote ? ((sa.maladies || []).length ? ' · ' : '') + sa.maladiesNote : ''}</p>}<p style={{ margin: '0 0 6px' }}><b>Allergies :</b> {sa.allergies || 'aucune connue'}</p>
         {(sa.traitements || []).map((t: any, i: number) => <div key={i}>• <b>{t.med}</b> {t.dose} {t.horaires}</div>)}{!(sa.traitements || []).length && <div className="muted">Aucun traitement</div>}</div>
-      <div className="card"><h3>Appeler</h3><Call t={sa.veto?.tel} l={'Vétérinaire ' + (sa.veto?.nom || '')} /><Call t={m?.tels?.[0]} l={nomMaitre(m)} /><Call t={m?.urgence?.tel} l={'Urgence : ' + (m?.urgence?.nom || '')} /><Call t={s.clinique.tel} l={'Clinique de garde ' + (s.clinique.nom || '')} />
+      <div className="card"><h3>Appeler</h3><Call t={sa.veto?.tel} l={'Vétérinaire ' + (sa.veto?.nom || '')} /><Call t={m?.tels?.[0]} l={nomMaitre(m)} /><Call t={m?.urgence?.tel} l={'Urgence : ' + (m?.urgence?.nom || '')} />{autresContacts(m).map((c, i) => <Call key={i} t={c.tel} l={c.nom || 'Autre contact'} />)}<Call t={s.clinique.tel} l={'Clinique de garde ' + (s.clinique.nom || '')} />
         {!sa.veto?.tel && !m?.tels?.[0] && <p className="muted small">Aucun numéro enregistré.</p>}{s.clinique.adresse && <p className="small muted">Clinique de garde : {s.clinique.adresse}</p>}</div>
     </div></>;
 }

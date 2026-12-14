@@ -87,6 +87,9 @@ export const maitre = (id?: string) => get('maitres', id);
 export const nomMaitre = (m: any) => m ? `${m.prenom || ''} ${m.nom || ''}`.trim() : '—';
 export const animauxDe = (mid: string) => animaux(true).filter(a => (a.maitres || []).includes(mid));
 export const maitreDe = (a: any) => maitre(a?.maitres?.[0]);
+// Autres contacts du maître (fille, mari, voisin…) : [{ nom, tel }]. Anciennes fiches sans ce champ = aucun.
+export const LIENS = ['Conjoint(e)', 'Mari', 'Épouse', 'Compagnon', 'Compagne', 'Fille', 'Fils', 'Mère', 'Père', 'Sœur', 'Frère', 'Grand-mère', 'Grand-père', 'Voisin(e)', 'Ami(e)', 'Travail'];
+export const autresContacts = (m: any): { nom: string; tel: string }[] => (Array.isArray(m?.contacts) ? m.contacts : []).filter((c: any) => c && (c.nom?.trim() || c.tel?.trim()));
 export const age = (naissance?: string) => {
   if (!naissance) return ''; const n = new Date(naissance), t = new Date(); let m = (t.getFullYear() - n.getFullYear()) * 12 + t.getMonth() - n.getMonth(); if (t.getDate() < n.getDate()) m--;
   return m < 12 ? `${Math.max(0, m)} mois` : `${Math.floor(m / 12)} an${m >= 24 ? 's' : ''}`;

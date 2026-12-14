@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Top, Ic, go, back, T, Sel, Toggle, Seg, Ava, Chip, useUI, Badge, Empty, Fab } from '../ui/kit';
-import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, animauxDe, types, typeOf, mouvements, presents, settings, saveResa, lignesResa, montantResa, STATUTS, recurrences, attentesDisponibles, impayes } from '../lib/store';
+import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, animauxDe, types, typeOf, mouvements, presents, settings, saveResa, lignesResa, montantResa, STATUTS, recurrences, attentesDisponibles, impayes, autresContacts } from '../lib/store';
 import { get, all, put, del, uid } from '../lib/db';
 import { today, addDays, range, fr, frLong, heure, frCourt } from '../lib/dates';
 import { eur, total, partLabel } from '../lib/pricing';
@@ -109,7 +109,7 @@ export function ResaDetail({ id }: { id: string }) {
         {m.tels?.[0] && <a className="btn sm ghost" href={'tel:' + m.tels[0]}><Ic n="phone" s={18} />Appeler</a>}
         {m.tels?.[0] && <a className="btn sm ghost" href={waLink(m.tels[0], '')} target="_blank" rel="noreferrer"><Ic n="msg" s={18} />WhatsApp</a>}
         {m.adresse && (r.lieu === 'client' || t.mode === 'creneau') && <a className="btn sm ghost" href={'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(m.adresse)} target="_blank" rel="noreferrer"><Ic n="map" s={18} />Itinéraire</a>}
-        <button className="btn sm ghost" onClick={() => go('maitre/' + m.id)}>Fiche</button></div>{m.adresse && <div className="small muted" style={{ marginTop: 6 }}>{m.adresse}</div>}</div>}
+        <button className="btn sm ghost" onClick={() => go('maitre/' + m.id)}>Fiche</button></div>{m.adresse && <div className="small muted" style={{ marginTop: 6 }}>{m.adresse}</div>}{autresContacts(m).filter(c => c.tel).map((c, i) => <div key={i} className="small" style={{ marginTop: 4 }}>{c.nom || 'Contact'} : <a className="lnk" href={'tel:' + c.tel}>{c.tel}</a></div>)}</div>}
       <div className="card"><h3><Ic n="euro" s={20} />Montant : {eur(montantResa(r))}</h3>
         {r.acompte?.montant ? <div className="row sb small"><span>Acompte {eur(+r.acompte.montant)}{r.acompte.limite ? ` avant le ${fr(r.acompte.limite)}` : ''}</span>{r.acompte.recu ? <Badge k="ok">Reçu</Badge> : <button className="btn sm til" onClick={() => go(`paiement/new?r=${r.id}&acompte=1`)}>Acompte reçu</button>}</div> : null}
         <div className="row" style={{ marginTop: 10 }}>{dec ? <button className="btn sm" onClick={() => go('decompte/' + dec.id)}><Ic n="doc" s={18} />Décompte {dec.numero}</button> : <button className="btn sm" onClick={() => go('decompte/new?r=' + r.id)}><Ic n="doc" s={18} />Faire le décompte</button>}</div></div>
