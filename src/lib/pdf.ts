@@ -82,7 +82,7 @@ export async function urgencePDF(a: any): Promise<File> {
     ['Traitements', (sa.traitements || []).map((t: any) => `${t.med} ${t.dose || ''} ${t.horaires || ''}`).join('\n') || 'Aucun'],
     ['Vétérinaire', [sa.veto?.nom, sa.veto?.tel, sa.veto?.adresse].filter(Boolean).join(' · ') || '—'],
     ['Maître', [nomMaitre(m), m?.tels?.[0]].filter(Boolean).join(' · ')], ["Contact d'urgence", [m?.urgence?.nom, m?.urgence?.tel].filter(Boolean).join(' · ') || '—'],
-    ...(autresContacts(m).length ? [['Autres contacts', autresContacts(m).map(c => [c.nom, c.tel].filter(Boolean).join(' · ')).join('\n')]] : []),
+    ...(autresContacts(m).length ? [['Autres contacts', autresContacts(m).map(c => [c.libelle, c.tel].filter(Boolean).join(' · ')).join('\n')]] : []),
     ['Assurance', a.assurance || '—'], ['Clinique de garde', [s.clinique.nom, s.clinique.tel, s.clinique.adresse].filter(Boolean).join(' · ') || '—'],
     ['Alimentation', [a.alimentation?.marque, a.alimentation?.quantite, a.alimentation?.horaires, a.alimentation?.interdits && 'Interdits : ' + a.alimentation.interdits].filter(Boolean).join(' · ') || '—'],
   ];

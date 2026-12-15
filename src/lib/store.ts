@@ -92,9 +92,18 @@ export const maitre = (id?: string) => get('maitres', id);
 export const nomMaitre = (m: any) => m ? `${m.prenom || ''} ${m.nom || ''}`.trim() : '—';
 export const animauxDe = (mid: string) => animaux(true).filter(a => (a.maitres || []).includes(mid));
 export const maitreDe = (a: any) => maitre(a?.maitres?.[0]);
-// Autres contacts du maître (fille, mari, voisin…) : [{ nom, tel }]. Anciennes fiches sans ce champ = aucun.
-export const LIENS = ['Conjoint(e)', 'Mari', 'Épouse', 'Compagnon', 'Compagne', 'Fille', 'Fils', 'Mère', 'Père', 'Sœur', 'Frère', 'Grand-mère', 'Grand-père', 'Voisin(e)', 'Ami(e)', 'Travail'];
-export const autresContacts = (m: any): { nom: string; tel: string }[] => (Array.isArray(m?.contacts) ? m.contacts : []).filter((c: any) => c && (c.nom?.trim() || c.tel?.trim()));
+// Autres contacts du maître (fille, mari, voisin…) : [{ lien, nom, tel }]. lien = choix du menu (LIENS ou « Autre »), nom = texte libre (prénom, précision).
+// Anciennes fiches sans ce champ = aucun ; anciens contacts { nom, tel } dont le nom est un lien connu (« Fille ») sont relus comme lien.
+export const LIENS = ['Conjoint(e)', 'Mari', 'Épouse', 'Compagnon', 'Compagne', 'Fille', 'Fils', 'Mère', 'Père', 'Sœur', 'Frère', 'Grand-mère', 'Grand-père', 'Petite-fille', 'Petit-fils', 'Oncle', 'Tante', 'Cousin(e)', 'Belle-fille', 'Beau-fils', 'Voisin(e)', 'Ami(e)', 'Collègue', 'Travail', 'Autre'];
+export type AutreContact = { lien: string; nom: string; tel: string; libelle: string };
+const lienConnu = (t: string) => LIENS.find(l => l.toLowerCase() === t.trim().toLowerCase()) || '';
+export function normContact(c: any): { lien: string; nom: string; tel: string } {
+  let lien = String(c?.lien || '').trim(), nom = String(c?.nom || '').trim(); const tel = String(c?.tel || '').trim();
+  if (!lien && nom && lienConnu(nom)) { lien = lienConnu(nom); nom = ''; }
+  return { lien, nom, tel };
+}
+export const libelleContact = (c: { lien?: string; nom?: string }) => { const l = c.lien && c.lien !== 'Autre' ? c.lien : ''; return l && c.nom ? `${l} (${c.nom})` : l || c.nom || ''; };
+export const autresContacts = (m: any): AutreContact[] => (Array.isArray(m?.contacts) ? m.contacts : []).map(normContact).filter((c: any) => c.lien || c.nom || c.tel).map((c: any) => ({ ...c, libelle: libelleContact(c) }));
 export const age = (naissance?: string) => {
   if (!naissance) return ''; const n = new Date(naissance), t = new Date(); let m = (t.getFullYear() - n.getFullYear()) * 12 + t.getMonth() - n.getMonth(); if (t.getDate() < n.getDate()) m--;
   return m < 12 ? `${Math.max(0, m)} mois` : `${Math.floor(m / 12)} an${m >= 24 ? 's' : ''}`;

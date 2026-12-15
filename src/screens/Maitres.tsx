@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Top, Ic, go, back, T, useUI, Empty, Fab, Ava, Badge, Sel } from '../ui/kit';
-import { maitres, maitre, nomMaitre, animauxDe, settings, effacerMaitre, inactifs, reservations, typeOf, autresContacts, LIENS } from '../lib/store';
+import { maitres, maitre, nomMaitre, animauxDe, settings, effacerMaitre, inactifs, reservations, typeOf, autresContacts, LIENS, normContact } from '../lib/store';
 import { all, put, putBlob, getBlob } from '../lib/db';
 import { fr, today } from '../lib/dates';
 import { mapLink, waLink, share } from '../lib/files';
@@ -8,7 +8,7 @@ import { eur } from '../lib/pricing';
 
 export function Maitres({ sel }: { sel?: string }) {
   const [q, setQ] = useState(''); const [arch, setArch] = useState(false); const inact = new URLSearchParams(location.hash.split('?')[1]).get('inactifs'); const ina = new Set(inactifs().map(m => m.id));
-  const list = maitres(true).filter(m => arch ? m.archive : !m.archive || q).filter(m => !inact || ina.has(m.id)).filter(m => !q || (nomMaitre(m) + ' ' + (m.tels || []).join(' ') + ' ' + autresContacts(m).map(c => c.nom + ' ' + c.tel).join(' ') + ' ' + animauxDe(m.id).map(a => a.nom).join(' ')).toLowerCase().includes(q.toLowerCase()));
+  const list = maitres(true).filter(m => arch ? m.archive : !m.archive || q).filter(m => !inact || ina.has(m.id)).filter(m => !q || (nomMaitre(m) + ' ' + (m.tels || []).join(' ') + ' ' + autresContacts(m).map(c => c.libelle + ' ' + c.tel).join(' ') + ' ' + animauxDe(m.id).map(a => a.nom).join(' ')).toLowerCase().includes(q.toLowerCase()));
   return <>
     <Top title="Maîtres" sub={inact ? 'Clients inactifs (RGPD)' : `${maitres().length} clients`} />
     <div className="pad stack page">
@@ -35,7 +35,7 @@ export function MaitreFiche({ id }: { id: string }) {
       <div className="row">{(m.tels || []).filter(Boolean).map((t: string) => <a key={t} className="btn sm" href={'tel:' + t}><Ic n="phone" s={18} />{t}</a>)}
         {m.tels?.[0] && <a className="btn sm ghost" href={waLink(m.tels[0], '')} target="_blank" rel="noreferrer"><Ic n="msg" s={18} />WhatsApp</a>}
         {m.email && <a className="btn sm ghost" href={'mailto:' + m.email}><Ic n="mail" s={18} />E-mail</a>}{m.adresse && <a className="btn sm ghost" href={mapLink(m.adresse)} target="_blank" rel="noreferrer"><Ic n="map" s={18} />Itinéraire</a>}</div>
-      <div className="card"><h3>Coordonnées</h3><div className="small">{m.email}<br />{m.adresse}</div>{autresContacts(m).length > 0 && <div className="small" style={{ marginTop: 8 }}><b>Autres contacts</b>{autresContacts(m).map((c, i) => <div key={i} className="row sb" style={{ padding: '4px 0', gap: 6 }}><span>{c.nom || 'Contact'}{c.tel && <> · <a className="lnk" href={'tel:' + c.tel}>{c.tel}</a></>}</span>{c.tel && <span className="row" style={{ gap: 0 }}><a className="ib" style={{ color: 'var(--vert)', width: 40, height: 40 }} href={'tel:' + c.tel} aria-label={'Appeler ' + (c.nom || c.tel)}><Ic n="phone" s={20} /></a><a className="ib" style={{ color: 'var(--vert)', width: 40, height: 40 }} href={waLink(c.tel, '')} target="_blank" rel="noreferrer" aria-label={'WhatsApp ' + (c.nom || c.tel)}><Ic n="msg" s={20} /></a></span>}</div>)}</div>}{m.urgence?.nom && <p className="small"><b>Contact d’urgence :</b> {m.urgence.nom} {m.urgence.tel && <a className="lnk" href={'tel:' + m.urgence.tel}>{m.urgence.tel}</a>}</p>}{m.remarques && <p className="small"><b>Remarques (code, clés…) :</b> {m.remarques}</p>}</div>
+      <div className="card"><h3>Coordonnées</h3><div className="small">{m.email}<br />{m.adresse}</div>{autresContacts(m).length > 0 && <div className="small" style={{ marginTop: 8 }}><b>Autres contacts</b>{autresContacts(m).map((c, i) => <div key={i} className="row sb" style={{ padding: '4px 0', gap: 6 }}><span>{c.libelle || 'Contact'}{c.tel && <> · <a className="lnk" href={'tel:' + c.tel}>{c.tel}</a></>}</span>{c.tel && <span className="row" style={{ gap: 0 }}><a className="ib" style={{ color: 'var(--vert)', width: 40, height: 40 }} href={'tel:' + c.tel} aria-label={'Appeler ' + (c.libelle || c.tel)}><Ic n="phone" s={20} /></a><a className="ib" style={{ color: 'var(--vert)', width: 40, height: 40 }} href={waLink(c.tel, '')} target="_blank" rel="noreferrer" aria-label={'WhatsApp ' + (c.libelle || c.tel)}><Ic n="msg" s={20} /></a></span>}</div>)}</div>}{m.urgence?.nom && <p className="small"><b>Contact d’urgence :</b> {m.urgence.nom} {m.urgence.tel && <a className="lnk" href={'tel:' + m.urgence.tel}>{m.urgence.tel}</a>}</p>}{m.remarques && <p className="small"><b>Remarques (code, clés…) :</b> {m.remarques}</p>}</div>
       <div className="card"><h3>Animaux</h3>{an.map(a => <button key={a.id} className="item" style={{ padding: '6px 0' }} onClick={() => go('animal/' + a.id)}><Ava a={a} s={40} /><div className="b"><b>{a.nom}</b><small>{a.race}</small></div></button>)}
         <button className="btn sm ghost" onClick={() => go('animal/new?m=' + id)}><Ic n="plus" s={16} />Ajouter un animal</button></div>
       <div className="card"><h3><Ic n="sign" s={20} />Contrat et décharge</h3>{ct.length ? ct.map(c => <div key={c.id} className="row sb small"><span>Signé le {fr(c.date)} par {c.signataire}</span><button className="lnk" onClick={() => openPdf(c.pdf)}>Ouvrir le PDF</button></div>) : <div className="warn info">Pas encore signé.</div>}
@@ -51,7 +51,7 @@ export function MaitreFiche({ id }: { id: string }) {
 export function MaitreForm({ id }: { id?: string; q: URLSearchParams }) {
   const ex = id ? maitre(id) : null; const { toast } = useUI();
   const [m, setM] = useState<any>(ex ? JSON.parse(JSON.stringify(ex)) : { nom: '', prenom: '', tels: [''], contacts: [], email: '', adresse: '', urgence: { nom: '', tel: '' }, remarques: '', derniereActivite: today() });
-  const cs: { nom: string; tel: string }[] = Array.isArray(m.contacts) ? m.contacts : [];
+  const cs: { lien: string; nom: string; tel: string }[] = (Array.isArray(m.contacts) ? m.contacts : []).map(normContact);
   const upC = (i: number, p: any) => up({ contacts: cs.map((c, j) => j === i ? { ...c, ...p } : c) });
   const up = (p: any) => setM((x: any) => ({ ...x, ...p }));
   return <><Top backTo title={ex ? 'Modifier le maître' : 'Nouveau maître'} />
@@ -59,16 +59,17 @@ export function MaitreForm({ id }: { id?: string; q: URLSearchParams }) {
       <div className="g2"><T label="Prénom" value={m.prenom} onChange={(v: string) => up({ prenom: v })} autoComplete="off" /><T label="Nom *" value={m.nom} onChange={(v: string) => up({ nom: v })} autoComplete="off" /></div>
       {m.tels.map((t: string, i: number) => <T key={i} label={`Téléphone ${i + 1}`} type="tel" value={t} onChange={(v: string) => up({ tels: m.tels.map((x: string, j: number) => j === i ? v : x) })} />)}
       <button className="btn sm ghost" style={{ marginBottom: 12 }} onClick={() => up({ tels: [...m.tels, ''] })}><Ic n="plus" s={16} />Autre téléphone</button>
-      <div className="card" style={{ marginBottom: 12 }}><h3 style={{ marginTop: 0 }}>Autres contacts</h3><p className="tiny muted" style={{ marginTop: -4 }}>Proches à joindre (fille, mari, voisin…) : un nom ou le lien de parenté, et son téléphone.</p>
-        <datalist id="liens-parente">{LIENS.map(l => <option key={l} value={l} />)}</datalist>
-        {cs.map((c, i) => <div key={i} className="row" style={{ alignItems: 'flex-end', gap: 8, flexWrap: 'nowrap' }}><div className="g2" style={{ flex: 1 }}><T label="Nom ou lien" value={c.nom} onChange={(v: string) => upC(i, { nom: v })} list="liens-parente" placeholder="ex. Fille, Paul…" autoComplete="off" /><T label="Téléphone" type="tel" value={c.tel} onChange={(v: string) => upC(i, { tel: v })} /></div>
-          <button className="ib" style={{ color: 'var(--err)', marginBottom: 12 }} aria-label="Retirer ce contact" onClick={() => up({ contacts: cs.filter((_, j) => j !== i) })}><Ic n="trash" s={20} /></button></div>)}
-        <button className="btn sm ghost" onClick={() => up({ contacts: [...cs, { nom: '', tel: '' }] })}><Ic n="plus" s={16} />Ajouter un contact</button></div>
+      <div className="card" style={{ marginBottom: 12 }}><h3 style={{ marginTop: 0 }}>Autres contacts</h3><p className="tiny muted" style={{ marginTop: -4 }}>Proches à joindre : choisis le lien dans la liste, précise si besoin (prénom, détail…), et son téléphone.</p>
+        {cs.map((c, i) => <div key={i} style={{ borderTop: i ? '1px solid var(--bord)' : undefined, paddingTop: i ? 10 : 0 }}>
+          <div className="g2"><Sel label="Lien" value={c.lien} onChange={(v: string) => upC(i, { lien: v })} opts={[['', '— Choisir —'] as [string, string], ...LIENS.map(l => [l, l] as [string, string]), ...(c.lien && !LIENS.includes(c.lien) ? [[c.lien, c.lien] as [string, string]] : [])]} /><T label={c.lien === 'Autre' ? 'Précise le lien' : 'Précision (prénom, détail…)'} value={c.nom} onChange={(v: string) => upC(i, { nom: v })} placeholder={c.lien === 'Autre' ? 'ex. Nounou, Parrain…' : 'ex. Marie'} autoComplete="off" /></div>
+          <div className="row" style={{ alignItems: 'flex-end', gap: 8, flexWrap: 'nowrap' }}><div style={{ flex: 1 }}><T label="Téléphone" type="tel" value={c.tel} onChange={(v: string) => upC(i, { tel: v })} /></div>
+          <button className="ib" style={{ color: 'var(--err)', marginBottom: 12 }} aria-label="Retirer ce contact" onClick={() => up({ contacts: cs.filter((_, j) => j !== i) })}><Ic n="trash" s={20} /></button></div></div>)}
+        <button className="btn sm ghost" onClick={() => up({ contacts: [...cs, { lien: '', nom: '', tel: '' }] })}><Ic n="plus" s={16} />Ajouter un contact</button></div>
       <T label="E-mail" type="email" value={m.email} onChange={(v: string) => up({ email: v })} />
       <T label="Adresse" type="textarea" value={m.adresse} onChange={(v: string) => up({ adresse: v })} />
       <div className="g2"><T label="Contact d’urgence" value={m.urgence?.nom} onChange={(v: string) => up({ urgence: { ...m.urgence, nom: v } })} /><T label="Son téléphone" type="tel" value={m.urgence?.tel} onChange={(v: string) => up({ urgence: { ...m.urgence, tel: v } })} /></div>
       <T label="Remarques (code d’accès, clés…)" type="textarea" value={m.remarques} onChange={(v: string) => up({ remarques: v })} />
-      <div className="row end"><button className="btn ghost" onClick={() => back()}>Annuler</button><button className="btn" onClick={async () => { if (!m.nom.trim()) return toast('Le nom est obligatoire.'); const s = await put('maitres', { ...m, tels: m.tels.filter((x: string) => x.trim()), contacts: cs.map(c => ({ nom: (c.nom || '').trim(), tel: (c.tel || '').trim() })).filter(c => c.nom || c.tel) }); toast('Maître enregistré'); ex ? go('maitre/' + s.id) : history.length > 1 && location.hash.includes('maitre/new') ? go('maitre/' + s.id) : back(); }}><Ic n="check" s={20} />Enregistrer</button></div>
+      <div className="row end"><button className="btn ghost" onClick={() => back()}>Annuler</button><button className="btn" onClick={async () => { if (!m.nom.trim()) return toast('Le nom est obligatoire.'); const s = await put('maitres', { ...m, tels: m.tels.filter((x: string) => x.trim()), contacts: cs.map(c => ({ lien: (c.lien || '').trim(), nom: (c.nom || '').trim(), tel: (c.tel || '').trim() })).filter(c => c.lien || c.nom || c.tel) }); toast('Maître enregistré'); ex ? go('maitre/' + s.id) : history.length > 1 && location.hash.includes('maitre/new') ? go('maitre/' + s.id) : back(); }}><Ic n="check" s={20} />Enregistrer</button></div>
     </div></>;
 }
 export function SigPad({ onChange }: { onChange: (empty: boolean) => void }) {
