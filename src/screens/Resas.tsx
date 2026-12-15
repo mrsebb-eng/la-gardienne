@@ -64,6 +64,7 @@ export function ResaForm({ id, q }: { id?: string; q: URLSearchParams }) {
   return <>
     <Top backTo title={ex ? 'Modifier la réservation' : 'Nouvelle réservation'} sub={w ? 'Depuis la liste d’attente' : undefined} />
     <div className="pad page" style={{ maxWidth: 720 }}>
+      {ex && all('decomptes').some(d => (d.reservationIds || []).includes(ex.id)) && <div className="warn" style={{ marginBottom: 12 }}><Ic n="alert" s={18} /><div>Un décompte existe déjà pour cette réservation : il ne change pas tout seul. Pense à le refaire si tu modifies les dates ou le montant.</div></div>}
       <AnimalPicker value={r.animaux} onChange={v => up({ animaux: v })} maitreId={r.maitreId} setMaitre={m => up({ maitreId: m })} />
       <div className="field"><span>Prestation</span><div className="row" style={{ gap: 6 }}>{types().map(x => <button key={x.id} type="button" className={'tagc' + (r.typeId === x.id ? ' on' : '')} aria-pressed={r.typeId === x.id} onClick={() => up({ typeId: x.id })}>{x.icon}&nbsp;{x.label}</button>)}</div></div>
       {t.mode === 'jours' && <div className="field"><span>Lieu de garde (pour tous les animaux)</span><Seg label="Lieu" value={r.lieu} onChange={v => up({ lieu: v })} opts={[['domicile', 'Chez moi'], ['client', 'Chez le client']]} /></div>}
@@ -95,7 +96,7 @@ export function ResaDetail({ id }: { id: string }) {
   const r = get('resas', id); const { toast, confirm } = useUI(); if (!r) return <><Top backTo="agenda" title="Réservation" /><Empty>Réservation introuvable.</Empty></>;
   const t = typeOf(r.typeId); const m = maitre(r.maitreId); const dec = all('decomptes').find(d => (d.reservationIds || []).includes(r.id));
   const rap = computeRappels('2000-01-01', '2100-01-01').filter(x => x.resaId === r.id && x.etat !== 'fait');
-  const setStatut = async (s: string) => { if (s === 'annulee' && !(await confirm({ title: 'Annuler cette réservation ?', text: 'Elle sort de l’agenda, ses rappels sont supprimés. Elle reste visible dans l’historique.', ok: 'Annuler la réservation', danger: true }))) return; await put('resas', { ...r, statut: s }); toast('Statut : ' + STATUTS[s]); };
+  const setStatut = async (s: string) => { if (s === r.statut) return; if (s === 'annulee' && !(await confirm({ title: 'Annuler cette réservation ?', text: 'Elle sort de l’agenda, ses rappels sont supprimés. Elle reste visible dans l’historique.', ok: 'Annuler la réservation', danger: true }))) return; await put('resas', { ...r, statut: s }); toast('Statut : ' + STATUTS[s]); };
   const journal = all('journal').filter(j => j.reservationId === r.id);
   return <>
     <Top backTo title={`${t.icon} ${t.label}`} sub={r.anonyme ? 'Client effacé' : r.animaux.map((a: string) => animal(a)?.nom).join(', ')} actions={<button className="ib" aria-label="Modifier" onClick={() => go(`resa/${id}/edit`)}><Ic n="edit" /></button>} />
@@ -104,7 +105,10 @@ export function ResaDetail({ id }: { id: string }) {
       <div className="row"><Badge k={r.statut === 'annulee' ? 'err' : r.statut === 'demandee' ? 'att' : r.statut === 'terminee' ? 'mute' : 'ok'}>{STATUTS[r.statut]}</Badge>{t.mode === 'jours' && <Badge k="info">{r.lieu === 'client' ? 'Chez le client' : 'À mon domicile'}</Badge>}{r.recurrenceId && <Badge k="mute">Récurrente</Badge>}</div>
       <div className="card"><div className="row">{r.animaux.map((a: string) => <button key={a} onClick={() => go('animal/' + a)}><Chip a={animal(a)} icon={t.icon} /></button>)}</div>
         <p style={{ marginBottom: 0 }}>{t.mode === 'jours' ? <>Arrivée <b>{frLong(r.debut)} à {heure(r.hDebut)}</b><br />Départ <b>{frLong(r.fin)} à {heure(r.hFin)}</b></> : <><b>{frLong(r.debut)}</b>, de {heure(r.hDebut)} à {heure(r.hFin)}</>}</p>
-        {r.remarque && <p className="small muted">{r.remarque}</p>}</div>
+        {r.remarque && <p className="small muted">{r.remarque}</p>}
+        <button className="btn sm ghost" style={{ marginTop: 8 }} onClick={() => go(`resa/${id}/edit`)}><Ic n="edit" s={18} />Modifier dates et heures</button></div>
+      <div className="card"><h3><Ic n="check" s={20} />Statut de la réservation</h3>
+        <Seg label="Statut" value={r.statut} onChange={setStatut} opts={Object.entries(STATUTS) as any} /></div>
       {m && <div className="card"><h3><Ic n="users" s={20} />{nomMaitre(m)}</h3><div className="row">
         {m.tels?.[0] && <a className="btn sm ghost" href={'tel:' + m.tels[0]}><Ic n="phone" s={18} />Appeler</a>}
         {m.tels?.[0] && <a className="btn sm ghost" href={waLink(m.tels[0], '')} target="_blank" rel="noreferrer"><Ic n="msg" s={18} />WhatsApp</a>}
@@ -118,8 +122,7 @@ export function ResaDetail({ id }: { id: string }) {
         <div className="row"><button className="btn sm ghost" onClick={() => go(`journal/new?r=${r.id}&a=${r.animaux[0]}`)}><Ic n="plus" s={18} />Note / photos</button><button className="btn sm ghost" onClick={() => go(`journal/new?r=${r.id}&a=${r.animaux[0]}&b=1`)}>🩹 Blessure</button></div></div>
       <div className="card"><h3><Ic n="bell" s={20} />Rappels prévus</h3>{rap.length ? rap.map(x => <div key={x.key} className="small">{x.at.toLocaleString('fr-BE', { dateStyle: 'short', timeStyle: 'short' })} · {x.texte}</div>) : <p className="small muted">Aucun.</p>}
         <button className="lnk small" onClick={() => go('rappels?tab=programmees')}>Régler les rappels</button></div>
-      <div className="row">{r.statut === 'demandee' && <button className="btn" onClick={() => setStatut('confirmee')}>Confirmer</button>}
-        {r.statut === 'confirmee' && <button className="btn ghost" onClick={() => setStatut('terminee')}>Marquer terminée</button>}
+      <div className="row"><button className="btn" onClick={() => go(`resa/${id}/edit`)}><Ic n="edit" s={18} />Modifier la réservation</button>
         {r.statut !== 'annulee' ? <button className="btn ghost" style={{ color: 'var(--err)', borderColor: 'var(--err)' }} onClick={() => setStatut('annulee')}>Annuler la réservation</button> : <button className="btn ghost" onClick={() => setStatut('confirmee')}>Rétablir</button>}
         <button className="btn ghost" onClick={async () => { if (await confirm({ title: 'Supprimer définitivement ?', text: 'La réservation disparaît aussi de l’historique.', ok: 'Supprimer', danger: true })) { await del('resas', r.id); toast('Supprimée'); go('agenda'); } }}><Ic n="trash" s={18} /></button></div>
     </div></>;
