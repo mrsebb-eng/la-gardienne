@@ -7,17 +7,18 @@ import { mapLink, waLink, share } from '../lib/files';
 import { eur } from '../lib/pricing';
 
 export function Maitres({ sel }: { sel?: string }) {
-  const [q, setQ] = useState(''); const inact = new URLSearchParams(location.hash.split('?')[1]).get('inactifs'); const ina = new Set(inactifs().map(m => m.id));
-  const list = maitres(true).filter(m => !m.archive || q).filter(m => !inact || ina.has(m.id)).filter(m => !q || (nomMaitre(m) + ' ' + (m.tels || []).join(' ') + ' ' + autresContacts(m).map(c => c.nom + ' ' + c.tel).join(' ') + ' ' + animauxDe(m.id).map(a => a.nom).join(' ')).toLowerCase().includes(q.toLowerCase()));
+  const [q, setQ] = useState(''); const [arch, setArch] = useState(false); const inact = new URLSearchParams(location.hash.split('?')[1]).get('inactifs'); const ina = new Set(inactifs().map(m => m.id));
+  const list = maitres(true).filter(m => arch ? m.archive : !m.archive || q).filter(m => !inact || ina.has(m.id)).filter(m => !q || (nomMaitre(m) + ' ' + (m.tels || []).join(' ') + ' ' + autresContacts(m).map(c => c.nom + ' ' + c.tel).join(' ') + ' ' + animauxDe(m.id).map(a => a.nom).join(' ')).toLowerCase().includes(q.toLowerCase()));
   return <>
     <Top title="Maîtres" sub={inact ? 'Clients inactifs (RGPD)' : `${maitres().length} clients`} />
     <div className="pad stack page">
       <div className="field" style={{ margin: 0 }}><input type="search" placeholder="Nom, téléphone, animal…" value={q} onChange={e => setQ(e.target.value)} aria-label="Rechercher un maître" /></div>
+      <div className="row" style={{ gap: 0 }}><button className={'tagc' + (!arch ? ' on' : '')} onClick={() => setArch(false)}>Actifs</button><button className={'tagc' + (arch ? ' on' : '')} onClick={() => setArch(true)}><Ic n="archive" s={16} />&nbsp;Archivés</button></div>
       {inact && <div className="warn">Ces clients n’ont plus eu de réservation depuis {settings().rgpdAns} ans. Archive-les ou efface leurs données (fiche › Supprimer). <button className="lnk" onClick={() => go('maitres')}>Voir tous</button></div>}
       {list.length ? <div className="list">{list.map(m => { const an = animauxDe(m.id); return <button key={m.id} className={'item' + (sel === m.id ? ' sel' : '')} onClick={() => go('maitre/' + m.id)}>
         <span className="ava" style={{ '--c': '#06563E', width: 44, height: 44, color: '#fff', fontWeight: 800 } as any}>{(m.prenom?.[0] || '') + (m.nom?.[0] || '')}</span>
         <div className="b"><b>{nomMaitre(m)} {m.archive && <Badge k="mute">Archivé</Badge>}</b><small>{an.map(a => a.nom).join(', ') || 'Aucun animal'}</small></div>
-        <div className="row" style={{ gap: 0 }}>{an.slice(0, 3).map(a => <Ava key={a.id} a={a} s={26} />)}</div></button>; })}</div> : <Empty icon="users">Aucun maître pour l’instant.</Empty>}
+        <div className="row" style={{ gap: 0 }}>{an.slice(0, 3).map(a => <Ava key={a.id} a={a} s={26} />)}</div></button>; })}</div> : <Empty icon="users">{arch ? 'Aucun maître archivé.' : 'Aucun maître pour l’instant.'}</Empty>}
     </div>
     <Fab label="Nouveau maître" onClick={() => go('maitre/new')} /></>;
 }
@@ -26,7 +27,7 @@ export function MaitreFiche({ id }: { id: string }) {
   const an = animauxDe(id); const ct = all('contrats').filter(c => c.maitreId === id).sort((a, b) => b.date.localeCompare(a.date));
   const decs = all('decomptes').filter(d => d.maitreId === id).sort((a, b) => b.numero.localeCompare(a.numero));
   const rs = reservations().filter(r => r.maitreId === id || an.some(a => r.animaux?.includes(a.id))).sort((a, b) => b.debut.localeCompare(a.debut)).slice(0, 10);
-  const effacer = async () => { if (!(await confirm({ title: `Effacer ${nomMaitre(m)} ?`, text: 'Droit à l’effacement : le maître, ses animaux (s’ils n’ont pas d’autre maître), contrats, journaux et photos sont supprimés définitivement. Les décomptes et paiements sont anonymisés pour garder les totaux comptables.', ok: 'Tout effacer', danger: true }))) return; await effacerMaitre(id); toast('Données effacées'); go('maitres'); };
+  const effacer = async () => { if (!(await confirm({ title: `Supprimer ${nomMaitre(m)} définitivement ?`, text: (m.archive ? '' : 'Droit à l’effacement. ') + 'Le maître, ses animaux (s’ils n’ont pas d’autre maître), contrats, journaux et photos sont supprimés définitivement. Les décomptes et paiements sont anonymisés pour garder les totaux comptables. C’est définitif.', ok: 'Tout supprimer', danger: true }))) return; await effacerMaitre(id); toast(`${nomMaitre(m)} a été supprimé`); go('maitres'); };
   const openPdf = async (bid: string) => { const b = await getBlob(bid); if (b) window.open(URL.createObjectURL(b)); };
   return <>
     <Top backTo="maitres" title={nomMaitre(m)} actions={<button className="ib" aria-label="Modifier" onClick={() => go(`maitre/${id}/edit`)}><Ic n="edit" /></button>} />
@@ -43,7 +44,8 @@ export function MaitreFiche({ id }: { id: string }) {
         <button className="btn sm" onClick={() => go(`resa/new?m=${id}${an[0] ? '&a=' + an[0].id : ''}`)}><Ic n="cal" s={18} />Nouvelle réservation</button></div>
       <div className="card"><h3>Décomptes</h3>{decs.map(d => <button key={d.id} className="item" style={{ padding: '6px 0' }} onClick={() => go('decompte/' + d.id)}><div className="b"><b>{d.numero}</b><small>{fr(d.date)} · {eur(d.total)}</small></div></button>)}{!decs.length && <p className="muted small">Aucun.</p>}</div>
       <div className="row"><button className="btn ghost" onClick={async () => { await put('maitres', { ...m, archive: !m.archive }); toast(m.archive ? 'Réactivé' : 'Archivé'); }}><Ic n="archive" s={18} />{m.archive ? 'Réactiver' : 'Archiver'}</button>
-        <button className="btn ghost" style={{ color: 'var(--err)', borderColor: 'var(--err)' }} onClick={effacer}><Ic n="trash" s={18} />Supprimer (RGPD)</button></div>
+        {m.archive ? <button className="btn danger" onClick={effacer}><Ic n="trash" s={18} />Supprimer définitivement</button>
+          : <button className="btn ghost" style={{ color: 'var(--err)', borderColor: 'var(--err)' }} onClick={effacer}><Ic n="trash" s={18} />Supprimer (RGPD)</button>}</div>
     </div></>;
 }
 export function MaitreForm({ id }: { id?: string; q: URLSearchParams }) {

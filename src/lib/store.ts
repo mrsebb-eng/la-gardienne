@@ -176,7 +176,7 @@ export async function effacerMaitre(mid: string) {
   const anim = animauxDe(mid).filter(a => (a.maitres || []).length <= 1);
   for (const a of anim) {
     for (const j of all('journal').filter(j => j.animalId === a.id)) { for (const p of j.photos || []) await db.delBlob(p); await db.del('journal', j.id); }
-    for (const p of [a.photo, ...(a.galerie || []), a.sante?.carnet]) await db.delBlob(p);
+    for (const p of [a.photo, a.photoOrig, ...(a.galerie || []), a.sante?.carnet]) await db.delBlob(p);
     await db.del('animaux', a.id);
   }
   for (const a of animauxDe(mid)) await put('animaux', { ...a, maitres: a.maitres.filter((x: string) => x !== mid) });
@@ -185,6 +185,20 @@ export async function effacerMaitre(mid: string) {
   for (const r of reservations().filter(r => r.maitreId === mid || (r.animaux || []).some((x: string) => anim.find(a => a.id === x)))) await put('resas', { ...r, maitreId: null, animaux: [], anonyme: true, remarque: '' });
   for (const w of all('attente').filter(w => w.maitreId === mid)) await db.del('attente', w.id);
   await db.del('maitres', mid);
+}
+/** Supprime définitivement un animal (pensé pour les fiches archivées) : fiche, photos, carnet, journaux et liens/ententes notés sur les autres fiches.
+ *  Les réservations le perdent de leur liste (anonymisées si plus aucun animal) ; les décomptes gardent son nom pour la comptabilité. */
+export async function effacerAnimal(aid: string) {
+  const a = db.get('animaux', aid); if (!a) return;
+  for (const j of all('journal').filter(j => j.animalId === aid)) { for (const p of j.photos || []) await db.delBlob(p); await db.del('journal', j.id); }
+  for (const p of new Set([a.photo, a.photoOrig, ...(a.galerie || []), a.sante?.carnet].filter(Boolean))) await db.delBlob(p);
+  for (const b of all('animaux').filter(b => b.id !== aid && ((b.liens || []).some((l: any) => l.id === aid) || b.ententes?.[aid]))) {
+    const e = { ...(b.ententes || {}) }; delete e[aid];
+    await put('animaux', { ...b, liens: (b.liens || []).filter((l: any) => l.id !== aid), ententes: e });
+  }
+  for (const r of reservations().filter(r => (r.animaux || []).includes(aid))) { const reste = r.animaux.filter((x: string) => x !== aid); await put('resas', reste.length ? { ...r, animaux: reste } : { ...r, animaux: [], anonyme: true }); }
+  for (const w of all('attente').filter(w => (w.animaux || []).includes(aid))) { const reste = w.animaux.filter((x: string) => x !== aid); if (reste.length) await put('attente', { ...w, animaux: reste }); else await db.del('attente', w.id); }
+  await db.del('animaux', aid);
 }
 export const inactifs = () => { const lim = addDays(today(), -365 * settings().rgpdAns); return maitres().filter(m => (m.derniereActivite || m.created?.slice(0, 10) || today()) < lim); };
 export { dt, iso };

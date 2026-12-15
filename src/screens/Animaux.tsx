@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Top, Ic, go, back, replace, T, Sel, Toggle, Seg, Ava, useUI, Badge, Empty, Fab, Img, Sheet, Dot } from '../ui/kit';
-import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, ESPECES, ETIQUETTES, MALADIES, age, couleurLibre, prochesDe, reservations, typeOf, STATUTS, settings, autresContacts } from '../lib/store';
+import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, ESPECES, ETIQUETTES, MALADIES, age, couleurLibre, prochesDe, reservations, typeOf, STATUTS, settings, autresContacts, effacerAnimal } from '../lib/store';
 import { get, all, put, putBlob, del, delBlob, getBlob, blobIds } from '../lib/db';
 import { AvaZoom, PhotoZoom, Recadrage, PuceCodeBarres, type Cadrage } from '../ui/photo';
 import { LIENS, ENTENTES, liensDe, ententesDe, setLien, setEntente, grouperLies, etiquettesPerso, maladiesPerso } from '../lib/relations';
@@ -103,6 +103,8 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
     const profil = choix!.includes(a.photoOrig || a.photo) || choix!.includes(a.photo);
     if (!await confirm({ title: n > 1 ? `Supprimer ces ${n} photos ?` : 'Supprimer cette photo ?', text: 'Elles seront retirées de la fiche, de cet appareil et de la synchronisation. C’est définitif.' + (profil ? ' La photo de profil en fait partie : la photo suivante la remplacera (ou l’illustration par défaut).' : ''), ok: 'Supprimer', danger: true })) return;
     try { await retirerPhotos(id, choix!); setChoix(null); toast(n > 1 ? `${n} photos supprimées` : 'Photo supprimée'); } catch (e: any) { toast('Suppression impossible : ' + (e?.message || e)); } };
+  const effacer = async () => { if (!await confirm({ title: `Supprimer ${a.nom} définitivement ?`, text: 'La fiche, les photos, le carnet de santé et le journal de séjour sont supprimés, ici et dans la synchronisation. Il est retiré des réservations passées ; les décomptes gardent son nom pour la comptabilité. C’est définitif.', ok: 'Supprimer', danger: true })) return;
+    try { await effacerAnimal(id); toast(`${a.nom} a été supprimé`); go('animaux'); } catch (e: any) { toast('Suppression impossible : ' + (e?.message || e)); } };
   const addPhotos = async () => { try { const fs = await pick('image/*', true); const ids: string[] = []; for (const f of fs) ids.push(await putBlob(await compress(f))); if (ids.length) { const cur = animal(id); await put('animaux', { ...cur, galerie: [...(cur.galerie || []), ...ids], photo: cur.photo || ids[0] }); toast(`${ids.length} photo(s) ajoutée(s)`); } } catch (e: any) { toast('Photo non enregistrée : ' + (e?.message || e)); } };
   return <>
     <Top backTo="animaux" title={a.nom} sub={nomMaitre(ms[0])} actions={<><button className="ib" aria-label="Fiche d’urgence" onClick={() => go('urgence/' + id)}><Ic n="sos" /></button><button className="ib" aria-label="Modifier" onClick={() => go(`animal/${id}/edit`)}><Ic n="edit" /></button></>} />
@@ -123,7 +125,9 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
         <div className="card"><h3>Maître{ms.length > 1 ? 's' : ''}</h3>{ms.map((m: any) => <div key={m.id} className="row sb" style={{ padding: '4px 0' }}><button className="lnk" onClick={() => go('maitre/' + m.id)}>{nomMaitre(m)}</button>
           <div className="row">{m.tels?.[0] && <a className="ib" style={{ color: 'var(--vert)' }} href={'tel:' + m.tels[0]} aria-label={'Appeler ' + nomMaitre(m)}><Ic n="phone" /></a>}{m.email && <a className="ib" style={{ color: 'var(--vert)' }} href={'mailto:' + m.email} aria-label="E-mail"><Ic n="mail" /></a>}</div></div>)}
           {ms.flatMap((m: any) => autresContacts(m)).filter(c => c.tel).map((c, i) => <div key={'c' + i} className="row sb small" style={{ padding: '2px 0' }}><span className="muted">{c.nom || 'Contact'} · {c.tel}</span><a className="ib" style={{ color: 'var(--vert)', width: 40, height: 40 }} href={'tel:' + c.tel} aria-label={'Appeler ' + (c.nom || c.tel)}><Ic n="phone" s={20} /></a></div>)}</div>
-        <div className="row"><button className="btn" onClick={() => go('resa/new?a=' + id)}><Ic n="cal" s={18} />Réserver</button><button className="btn ghost" onClick={async () => { await put('animaux', { ...a, archive: !a.archive }); toast(a.archive ? 'Animal réactivé' : 'Animal archivé, sa couleur est libérée'); }}><Ic n="archive" s={18} />{a.archive ? 'Réactiver' : 'Archiver'}</button></div>
+        <div className="row"><button className="btn" onClick={() => go('resa/new?a=' + id)}><Ic n="cal" s={18} />Réserver</button><button className="btn ghost" onClick={async () => { await put('animaux', { ...a, archive: !a.archive }); toast(a.archive ? 'Animal réactivé' : 'Animal archivé, sa couleur est libérée'); }}><Ic n="archive" s={18} />{a.archive ? 'Réactiver' : 'Archiver'}</button>
+          {a.archive && <button className="btn danger" onClick={effacer}><Ic n="trash" s={18} />Supprimer définitivement</button>}</div>
+        {a.archive && <p className="tiny muted" style={{ marginTop: -4 }}>Un animal archivé peut être supprimé : sa fiche, ses photos et son journal disparaissent de cet appareil et de la synchronisation.</p>}
       </>}
       {tab === 'sante' && <>
         <div className="card"><h3>Vétérinaire</h3><Line k="Nom" v={sa.veto?.nom} /><Line k="Adresse" v={sa.veto?.adresse} />{sa.veto?.tel && <a className="btn sm" href={'tel:' + sa.veto.tel} style={{ marginTop: 8 }}><Ic n="phone" s={18} />{sa.veto.tel}</a>}</div>
