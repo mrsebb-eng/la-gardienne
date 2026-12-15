@@ -63,6 +63,11 @@ export const DEFAULT_SETTINGS = {
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 export const settings = (): Settings => ({ ...DEFAULT_SETTINGS, ...(get('settings', 'main') || {}) });
+/** Adresse et IBAN imprimés sur un décompte : ceux du décompte s'ils ont été saisis (même vides), sinon ceux du modèle (anciens décomptes). */
+export function coordDecompte(d: any): { adresse: string; iban: string } {
+  const s = settings();
+  return { adresse: d?.adresse ?? [s.adresse, s.ville].filter(Boolean).join(' '), iban: d?.iban ?? (s.iban || '') };
+}
 export const saveSettings = (p: Partial<Settings>) => put('settings', { ...settings(), ...p });
 
 const OLD = '2000-01-01T00:00:00.000Z';

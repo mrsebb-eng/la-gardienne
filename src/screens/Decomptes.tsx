@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Top, Ic, go, back, T, Sel, useUI, Empty, Badge, Fab, Seg } from '../ui/kit';
-import { maitre, nomMaitre, maitreDe, animal, settings, saveSettings, nextNumero, statutDecompte, STATUT_DEC, paye, paiementsDe, reservations, lignesResa, typeOf, types, tarifOf, actives } from '../lib/store';
+import { maitre, nomMaitre, maitreDe, animal, settings, saveSettings, nextNumero, statutDecompte, STATUT_DEC, paye, paiementsDe, reservations, lignesResa, typeOf, types, tarifOf, actives, coordDecompte } from '../lib/store';
 import { all, get, put, del } from '../lib/db';
 import { today, fr, range, dayType, frLong, holiday, addDays } from '../lib/dates';
 import { eur, round2, partLabel, type Tranche } from '../lib/pricing';
@@ -36,7 +36,7 @@ export function buildDecompte(rid: string) {
   const dates = [...new Set(Object.values(per).flatMap(p => Object.keys(p)))].sort();
   const lignes = dates.map(d => { const any = ids.map(a => per[a][d]).find(Boolean); return { date: d, label: any.label[0].toUpperCase() + any.label.slice(1), heure: ids.map(a => per[a][d]?.heure).find(h => h && !h.includes('–')) || (any.heure || ''), type: dayType(d), montants: ids.map(a => per[a][d] ? (per[a][d].part === 0 ? null : per[a][d].montant) : null) }; });
   const ac = resas.reduce((s, x) => s + (x.acompte?.recu ? +x.acompte.montant || 0 : 0), 0);
-  return recalc({ numero: nextNumero(), date: today(), echeance: addDays(today(), 14), maitreId: mid, maitreNom: nomMaitre(m), reservationIds: resas.map(x => x.id), animaux: ids, animauxNoms: ids.map(a => animal(a)?.nom), lieu: r.lieu, lignes, libres: [], remise: null, mentions: [...settings().mentions], tarifsTxt: tarifsTxt(resas.map(x => x.typeId)), acompteDeduit: ac });
+  return recalc({ numero: nextNumero(), date: today(), echeance: addDays(today(), 14), maitreId: mid, maitreNom: nomMaitre(m), reservationIds: resas.map(x => x.id), animaux: ids, animauxNoms: ids.map(a => animal(a)?.nom), lieu: r.lieu, lignes, libres: [], remise: null, mentions: [...settings().mentions], tarifsTxt: tarifsTxt(resas.map(x => x.typeId)), acompteDeduit: ac, ...coordDecompte(null) });
 }
 export function recalc(d: any) {
   const st = d.animaux.map((_: any, i: number) => round2(d.lignes.reduce((s: number, l: any) => s + (+l.montants[i] || 0), 0)));
@@ -45,7 +45,7 @@ export function recalc(d: any) {
 }
 export function DecompteForm({ id, q }: { id?: string; q: URLSearchParams }) {
   const { toast } = useUI(); const rid = q.get('r');
-  const [d, setD] = useState<any>(() => id ? JSON.parse(JSON.stringify(get('decomptes', id))) : rid ? buildDecompte(rid) : recalc({ numero: nextNumero(), date: today(), maitreId: '', maitreNom: '', reservationIds: [], animaux: [], animauxNoms: ['Animal'], lieu: 'domicile', lignes: [], libres: [{ label: 'Prestation', montant: 0 }], remise: null, mentions: [...settings().mentions], tarifsTxt: [], acompteDeduit: 0 }));
+  const [d, setD] = useState<any>(() => id ? (x => ({ ...x, ...coordDecompte(x) }))(JSON.parse(JSON.stringify(get('decomptes', id)))) : rid ? buildDecompte(rid) : recalc({ numero: nextNumero(), date: today(), maitreId: '', maitreNom: '', reservationIds: [], animaux: [], animauxNoms: ['Animal'], lieu: 'domicile', lignes: [], libres: [{ label: 'Prestation', montant: 0 }], remise: null, mentions: [...settings().mentions], tarifsTxt: [], acompteDeduit: 0, ...coordDecompte(null) }));
   const set = (p: any) => setD((x: any) => recalc({ ...x, ...p }));
   const setM = (li: number, ai: number, v: string) => set({ lignes: d.lignes.map((l: any, i: number) => i === li ? { ...l, montants: l.montants.map((m: any, j: number) => j === ai ? (v.trim() === '' || v.trim() === '/' ? null : +v.replace(',', '.')) : m) } : l) });
   const retirer = (ai: number) => set({ animaux: d.animaux.filter((_: any, i: number) => i !== ai), animauxNoms: d.animauxNoms.filter((_: any, i: number) => i !== ai), lignes: d.lignes.map((l: any) => ({ ...l, montants: l.montants.filter((_: any, i: number) => i !== ai) })) });
@@ -55,6 +55,8 @@ export function DecompteForm({ id, q }: { id?: string; q: URLSearchParams }) {
       {!rid && !id && <Sel label="Maître" value={d.maitreId} onChange={v => set({ maitreId: v, maitreNom: nomMaitre(maitre(v)) })} opts={[['', '—'], ...all('maitres').map(m => [m.id, nomMaitre(m)] as [string, string])]} />}
       <div className="g2"><T label="Date" type="date" value={d.date} onChange={(v: string) => set({ date: v })} /><T label="À payer avant le" type="date" value={d.echeance} onChange={(v: string) => set({ echeance: v })} /></div>
       <Sel label="Lieu" value={d.lieu} onChange={v => set({ lieu: v })} opts={[['domicile', 'À mon domicile'], ['client', 'Au domicile du client']]} />
+      <T label="Adresse (facultatif)" value={d.adresse} onChange={(v: string) => set({ adresse: v })} placeholder="Rue, numéro, code postal et ville" hint="Laisse vide pour ne pas l’afficher sur ce décompte." />
+      <T label="IBAN (facultatif)" value={d.iban} onChange={(v: string) => set({ iban: v.toUpperCase() })} placeholder="BE.." hint="Laisse vide pour ne pas l’afficher sur ce décompte." />
       <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>Détail (dates)</th>{d.animauxNoms.map((n: string, i: number) => <th key={i} className="r">{n}{d.animaux.length > 1 && <button className="ib" style={{ width: 32, height: 32, display: 'inline-grid' }} aria-label={'Retirer ' + n} onClick={() => retirer(i)}><Ic n="x" s={16} /></button>}</th>)}</tr></thead>
         <tbody>{d.lignes.map((l: any, li: number) => <tr key={l.date} className={l.type !== 'semaine' ? 'pe' : ''}><td className="small"><b>{frLong(l.date)}</b>{holiday(l.date) ? ` (${holiday(l.date)})` : ''}{l.heure ? ` (${l.heure.replace(':', 'h')})` : ''}</td>
           {l.montants.map((m: any, ai: number) => <td key={ai} className="r"><input inputMode="decimal" aria-label={`Montant ${d.animauxNoms[ai]} ${fr(l.date)}`} defaultValue={m == null ? '/' : String(m)} onBlur={e => setM(li, ai, e.target.value)} /></td>)}</tr>)}
@@ -75,7 +77,7 @@ export function DecompteForm({ id, q }: { id?: string; q: URLSearchParams }) {
 }
 export function DecompteView({ id }: { id: string }) {
   const d = get('decomptes', id); const { toast, confirm } = useUI(); const [busy, setBusy] = useState(false); if (!d) return <Empty>Introuvable.</Empty>;
-  const s = statutDecompte(d); const pays = paiementsDe(id); const m = maitre(d.maitreId);
+  const s = statutDecompte(d); const pays = paiementsDe(id); const m = maitre(d.maitreId); const co = coordDecompte(d);
   const pdf = async (mode: 'share' | 'open') => { setBusy(true); try { const f = await (await import('../lib/pdf')).decomptePDF(d); if (mode === 'open') window.open(URL.createObjectURL(f)); else await share({ title: `Décompte ${d.numero}`, text: `Bonjour ${m?.prenom || ''}, voici le décompte pour ${(d.animauxNoms || []).join(' et ')} : ${eur(d.total)}. Merci !`, files: [f] }); } catch (e: any) { toast('PDF : ' + e.message); } setBusy(false); };
   return <><Top backTo="decomptes" title={`Décompte ${d.numero}`} sub={d.maitreNom} actions={<button className="ib" aria-label="Modifier" onClick={() => go(`decompte/${id}/edit`)}><Ic n="edit" /></button>} />
     <div className="pad stack page" style={{ maxWidth: 860 }}>
@@ -83,7 +85,7 @@ export function DecompteView({ id }: { id: string }) {
       <div className="row"><button className="btn" disabled={busy} onClick={() => pdf('share')}><Ic n="share" s={18} />Partager le PDF</button><button className="btn ghost" disabled={busy} onClick={() => pdf('open')}><Ic n="print" s={18} />Aperçu / imprimer</button>
         {s !== 'paye' && <button className="btn til" onClick={() => go('paiement/new?d=' + id)}><Ic n="euro" s={18} />Paiement reçu</button>}</div>
       <div className="card" style={{ overflowX: 'auto' }}>
-        <div className="row" style={{ alignItems: 'flex-start' }}><img src="./logo-carre.jpg" alt="" width={86} height={86} style={{ borderRadius: 4 }} /><div><div className="yt" style={{ color: 'var(--tilt)', fontSize: 22 }}>La Gardienne de vos Compagnons</div><div className="small" style={{ fontStyle: 'italic', fontWeight: 700 }}>{settings().nom}<br />{settings().adresse} {settings().ville}</div>{settings().iban && <div className="small" style={{ fontStyle: 'italic' }}><span style={{ color: 'var(--tilt)' }}>Par virement :</span> IBAN : {settings().iban}</div>}</div></div>
+        <div className="row" style={{ alignItems: 'flex-start' }}><img src="./logo-carre.jpg" alt="" width={86} height={86} style={{ borderRadius: 4 }} /><div><div className="yt" style={{ color: 'var(--tilt)', fontSize: 22 }}>La Gardienne de vos Compagnons</div><div className="small" style={{ fontStyle: 'italic', fontWeight: 700 }}>{settings().nom}{co.adresse && <><br />{co.adresse}</>}</div>{co.iban && <div className="small" style={{ fontStyle: 'italic' }}><span style={{ color: 'var(--tilt)' }}>Par virement :</span> IBAN : {co.iban}</div>}</div></div>
         <h3 style={{ marginTop: 12 }}>Décompte</h3>
         <div style={{ border: '1.5px solid #222', fontSize: 13.5 }}><div style={{ background: 'var(--vert)', color: '#fff', padding: '2px 6px' }}>Description</div><div style={{ padding: '4px 6px' }}>
           <div>Gardiennage de {(d.animauxNoms || []).join(' et ')} {d.lieu === 'client' ? 'au domicile du client' : 'à mon domicile'}</div>{d.tarifsTxt?.length > 0 && <div>Tarifs appliqués :</div>}

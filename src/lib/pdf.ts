@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { settings, animal, maitre, nomMaitre, maitreDe, faceOf, autresContacts } from './store';
+import { settings, animal, maitre, nomMaitre, maitreDe, faceOf, autresContacts, coordDecompte } from './store';
 import { eur } from './pricing';
 import { fr, frLong, JOURS } from './dates';
 import { getBlob } from './db';
@@ -24,8 +24,8 @@ async function script(text: string, color = '#9BB835', px = 64) {
   const y = c.getContext('2d')!; y.font = `${px}px Yellowtail`; y.fillStyle = color; y.textBaseline = 'middle'; y.fillText(text, 10, c.height / 2);
   return { url: c.toDataURL('image/png'), ratio: c.width / c.height };
 }
-export async function entete(doc: jsPDF, variant: 'carre' | 'noir' = 'carre') {
-  const s = settings();
+export async function entete(doc: jsPDF, variant: 'carre' | 'noir' = 'carre', coord?: { adresse: string; iban: string }) {
+  const s = coord ? { ...settings(), adresse: coord.adresse, ville: '', iban: coord.iban } : settings();
   doc.addImage(await toDataURL(variant === 'carre' ? './logo-carre.jpg' : './logo-noir.jpg'), 'JPEG', 15, 12, 34, 34);
   const n = await script('La Gardienne de vos Compagnons', variant === 'carre' ? '#5C7A12' : '#333333');
   doc.addImage(n.url, 'PNG', 55, 12, 8 * n.ratio, 8);
@@ -36,7 +36,7 @@ export async function entete(doc: jsPDF, variant: 'carre' | 'noir' = 'carre') {
 }
 const money = (n: number | null | undefined) => n == null ? '/' : eur(n);
 export async function decomptePDF(d: any): Promise<File> {
-  const s = settings(); const doc = new jsPDF({ unit: 'mm', format: 'a4' }); await entete(doc);
+  const s = { ...settings(), ...coordDecompte(d) }; const doc = new jsPDF({ unit: 'mm', format: 'a4' }); await entete(doc, 'carre', coordDecompte(d));
   doc.setFontSize(16); doc.setTextColor(20); doc.text('Décompte', 15, 60);
   doc.setFontSize(9); doc.setTextColor(80); doc.text(`N° ${d.numero} · ${fr(d.date)}${d.maitreNom ? ' · ' + d.maitreNom : ''}`, 195, 60, { align: 'right' });
   const noms: string[] = d.animauxNoms || []; const nomsTxt = noms.length > 1 ? noms.slice(0, -1).join(', ') + ' et ' + noms.at(-1) : noms[0] || '';
