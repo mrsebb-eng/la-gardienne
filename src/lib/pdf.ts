@@ -70,6 +70,12 @@ export async function decomptePDF(d: any): Promise<File> {
   let y = (doc as any).lastAutoTable.finalY + 8; doc.setFontSize(9); doc.setTextColor(60);
   if (d.acompteDeduit) { doc.text(`Acompte reçu : ${eur(d.acompteDeduit)} – reste à payer : ${eur(d.total - d.acompteDeduit)}`, 15, y); y += 6; }
   if (s.iban) { doc.text(`Merci de verser le montant sur le compte ${s.iban} avec la communication « Décompte ${d.numero} ».`, 15, y); y += 6; }
+  const bas = (txt: string, style: string, color: [number, number, number], size: number) => {
+    doc.setFont('helvetica', style); doc.setFontSize(size); doc.setTextColor(...color); const ls = doc.splitTextToSize(txt, 180); const h = ls.length * size * .42 + 2;
+    if (y + h > 278) { doc.addPage(); y = 20; } doc.text(ls, 15, y + size * .3); y += h + 3; doc.setFont('helvetica', 'normal');
+  };
+  if (s.carnet?.trim()) { y += 2; bas(s.carnet.trim(), 'bold', [92, 122, 18], 10); }
+  if (d.message?.trim()) { y += 2; bas(d.message.trim(), 'normal', [20, 20, 20], 10); }
   doc.setFontSize(7.5); doc.setTextColor(110); doc.text(doc.splitTextToSize(s.rgpd, 180), 15, 285);
   return new File([doc.output('blob')], `Decompte-${d.numero}.pdf`, { type: 'application/pdf' });
 }

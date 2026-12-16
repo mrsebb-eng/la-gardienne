@@ -71,6 +71,9 @@ export function DecompteForm({ id, q }: { id?: string; q: URLSearchParams }) {
         {d.tarifsTxt.map((t: any, i: number) => <div key={i} className="row"><input className="grow" style={{ minHeight: 40, border: '1.5px solid var(--bord)', borderRadius: 10, padding: '0 10px', background: t.hl ? 'var(--peche)' : '#fff' }} value={t.t} onChange={e => set({ tarifsTxt: d.tarifsTxt.map((x: any, k: number) => k === i ? { ...x, t: e.target.value } : x) })} /><button className="ib" aria-label="Retirer" onClick={() => set({ tarifsTxt: d.tarifsTxt.filter((_: any, k: number) => k !== i) })}><Ic n="x" s={18} /></button></div>)}
         {d.mentions.map((t: string, i: number) => <div key={'m' + i} className="row"><input className="grow" style={{ minHeight: 40, border: '1.5px solid var(--bord)', borderRadius: 10, padding: '0 10px' }} value={t} onChange={e => set({ mentions: d.mentions.map((x: string, k: number) => k === i ? e.target.value : x) })} /><button className="ib" aria-label="Retirer la mention" onClick={() => set({ mentions: d.mentions.filter((_: any, k: number) => k !== i) })}><Ic n="x" s={18} /></button></div>)}
         <button className="btn sm ghost" onClick={() => set({ mentions: [...d.mentions, ''] })}><Ic n="plus" s={16} />Mention</button></div>
+      <div className="card"><h3>Bas de la feuille</h3>
+        <T label="Phrase sur le carnet de vaccination" type="textarea" value={d.carnet} onChange={(v: string) => set({ carnet: v })} hint="Imprimée sous le tableau. Laisse vide pour ne pas l’afficher sur ce décompte." />
+        <T label="Message libre (facultatif)" type="textarea" value={d.message} onChange={(v: string) => set({ message: v })} placeholder="Un petit mot pour le propriétaire…" hint="Imprimé tout en bas de la feuille, sous la phrase du carnet." /></div>
       {d.acompteDeduit > 0 && <div className="warn info">Acompte déjà reçu : {eur(d.acompteDeduit)} (déduit du reste à payer).</div>}
       <div className="row end"><button className="btn ghost" onClick={() => back()}>Annuler</button><button className="btn" onClick={save}><Ic n="check" s={20} />Enregistrer</button></div>
     </div></>;
@@ -94,7 +97,9 @@ export function DecompteView({ id }: { id: string }) {
           {d.lignes.map((l: any) => <tr key={l.date} className={l.type !== 'semaine' ? 'pe' : ''}><td><b>{l.label}</b>{l.heure ? ` (${l.heure.replace(':', 'h')})` : ''}</td>{l.montants.map((x: any, i: number) => <td key={i} className="r">{x == null ? '/' : eur(x)}</td>)}</tr>)}
           {(d.libres || []).map((x: any, i: number) => <tr key={'l' + i}><td>{x.label}</td><td className="r">{eur(+x.montant)}</td></tr>)}
           {d.remise ? <tr><td>Remise</td><td className="r">- {eur(+d.remise)}</td></tr> : null}
-          <tr><td></td>{d.sousTotaux.map((x: number, i: number) => <td key={i} className="r"><b>{eur(x)}</b></td>)}</tr><tr className="tot"><td className="r">Total</td><td className="r" colSpan={d.animaux.length || 1}>{eur(d.total)}</td></tr></tbody></table></div>
+          <tr><td></td>{d.sousTotaux.map((x: number, i: number) => <td key={i} className="r"><b>{eur(x)}</b></td>)}</tr><tr className="tot"><td className="r">Total</td><td className="r" colSpan={d.animaux.length || 1}>{eur(d.total)}</td></tr></tbody></table>
+        {co.carnet && <p style={{ marginTop: 10, fontWeight: 700, color: 'var(--tilt)' }}>{co.carnet}</p>}
+        {d.message && <p style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>{d.message}</p>}</div>
       <div className="card"><h3>Paiements</h3>{d.acompteDeduit > 0 && <div className="row sb small"><span>Acompte</span><b>{eur(d.acompteDeduit)}</b></div>}
         {pays.map(p => <button key={p.id} className="row sb small" style={{ width: '100%', padding: '4px 0' }} onClick={() => go('paiement/' + p.id)}><span>{fr(p.date)} · {p.mode}</span><b>{eur(+p.montant)}</b></button>)}
         <div className="row sb" style={{ borderTop: '1px solid var(--bord)', marginTop: 6, paddingTop: 6 }}><b>Reste à payer</b><b>{eur(round2(d.total - paye(d)))}</b></div></div>
@@ -110,6 +115,7 @@ export function Modele() {
       <T label="IBAN (Par virement :)" value={s.iban} onChange={(v: string) => up({ iban: v.toUpperCase() })} placeholder="BE.." />
       <div className="field"><span>Mentions par défaut</span>{s.mentions.map((m: string, i: number) => <div key={i} className="row" style={{ marginBottom: 6 }}><input className="grow" style={{ minHeight: 44, border: '1.5px solid var(--bord)', borderRadius: 12, padding: '0 10px' }} value={m} onChange={e => up({ mentions: s.mentions.map((x: string, k: number) => k === i ? e.target.value : x) })} /><button className="ib" aria-label="Retirer" onClick={() => up({ mentions: s.mentions.filter((_: any, k: number) => k !== i) })}><Ic n="x" /></button></div>)}
         <button className="btn sm ghost" onClick={() => up({ mentions: [...s.mentions, ''] })}><Ic n="plus" s={16} />Ajouter</button></div>
+      <T label="Phrase sur le carnet de vaccination (sous le tableau)" type="textarea" value={s.carnet} onChange={(v: string) => up({ carnet: v })} hint="Reprise sur chaque nouveau décompte, modifiable ou supprimable décompte par décompte." />
       <T label="Mention RGPD (bas du décompte)" type="textarea" value={s.rgpd} onChange={(v: string) => up({ rgpd: v })} />
       <button className="btn" onClick={async () => { await saveSettings(s); toast('Modèle enregistré'); back(); }}><Ic n="check" s={20} />Enregistrer</button>
     </div></>;

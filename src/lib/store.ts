@@ -58,15 +58,16 @@ export const DEFAULT_SETTINGS = {
   clinique: { nom: '', tel: '', adresse: '' }, rgpdAns: 3,
   instagram: { service: '', connecte: false, compte: '' },
   mentions: ['Le propriétaire fournit les croquettes afin de préserver les habitudes alimentaires.', 'Trois promenades quotidiennes sont incluses dans le tarif.'],
+  carnet: 'Merci de me confier le carnet de vaccination de votre compagnon (ou une copie) lors de son arrivée.',
   rgpd: 'Vos données servent uniquement à la gestion des gardes ; vous pouvez demander leur effacement à tout moment.',
   contratModele: CONTRAT_MODELE, vacancesExtra: [] as [string, string, string][],
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 export const settings = (): Settings => ({ ...DEFAULT_SETTINGS, ...(get('settings', 'main') || {}) });
 /** Adresse et IBAN imprimés sur un décompte : ceux du décompte s'ils ont été saisis (même vides), sinon ceux du modèle (anciens décomptes). */
-export function coordDecompte(d: any): { adresse: string; iban: string } {
+export function coordDecompte(d: any): { adresse: string; iban: string; carnet: string } {
   const s = settings();
-  return { adresse: d?.adresse ?? [s.adresse, s.ville].filter(Boolean).join(' '), iban: d?.iban ?? (s.iban || '') };
+  return { adresse: d?.adresse ?? [s.adresse, s.ville].filter(Boolean).join(' '), iban: d?.iban ?? (s.iban || ''), carnet: d?.carnet ?? (s.carnet || '') };
 }
 export const saveSettings = (p: Partial<Settings>) => put('settings', { ...settings(), ...p });
 
