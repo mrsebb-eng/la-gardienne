@@ -10,7 +10,7 @@ import { exportBackup, readBackup, importBackup, resume } from '../lib/backup';
 import { share, download, pick } from '../lib/files';
 import { MajButton } from './Accueil';
 import { igConnected } from '../lib/instagram';
-import { THEMES, periodes, periodeDuJour, img, type ThemeId, type ThemePrefs } from '../lib/themes';
+import { THEMES, periodesPerso, periodes, periodeDuJour, img, clePerso, theme as themeDe, type ThemeId, type ThemePrefs, type Periode } from '../lib/themes';
 import { prefsThemes } from '../ui/theme';
 const M: [string, string, string, string][] = [
   ['compta', 'euro', 'Comptabilité', 'Encaissé, dépenses, solde du mois'], ['impayes', 'alert', 'Impayés', 'Acomptes et soldes en retard'], ['km', 'car', 'Kilométrage', 'Déplacements et promenades'], ['stats', 'chart', 'Rapports et statistiques', 'Revenus, occupation, meilleurs clients, export PDF / Excel'],
@@ -178,11 +178,14 @@ export function SyncBandeau() {
     <button className="btn sm" disabled={b} onClick={go2}>Synchroniser</button></div>;
 }
 export function Themes() {
-  const p = prefsThemes(); const y = +today().slice(0, 4); const auj = periodeDuJour(today(), p);
+  const { toast } = useUI(); const p = prefsThemes(); const y = +today().slice(0, 4); const auj = periodeDuJour(today(), p);
   const save = async (x: Partial<ThemePrefs>) => { await saveSettings({ themes: { ...p, ...x } } as any); };
   // Les prochaines périodes, à partir d'aujourd'hui (sur 12 mois)
-  const proch = [...periodes(y), ...periodes(y + 1)].filter(x => x.fin >= today()).slice(0, 10);
-  const quand = (id: ThemeId) => { const x = proch.find(z => z.id === id); return x ? `${frCourtTh(x.debut)} → ${frCourtTh(x.fin)}` : ''; };
+  const proch = [...periodesPerso(y - 1, p.perso), ...periodesPerso(y, p.perso), ...periodesPerso(y + 1, p.perso)].filter(x => x.fin >= today());
+  const prochDe = (id: ThemeId) => proch.find(z => z.id === id);
+  const quand = (id: ThemeId) => { const x = prochDe(id); return x ? `${frCourtTh(x.debut)} → ${frCourtTh(x.fin)}${x.perso ? ' (tes dates)' : ''}` : ''; };
+  const [ed, setEd] = useState<{ cle: string; id: ThemeId; auto: Periode; debut: string; fin: string } | null>(null);
+  const ouvrir = (id: ThemeId) => { const x = prochDe(id)!; const auto = [...periodes(y - 1), ...periodes(y), ...periodes(y + 1)].find(z => z.id === id && clePerso(z) === clePerso(x))!; setEd({ cle: clePerso(x), id, auto, debut: x.debut, fin: x.fin }); };
   return <><Top backTo title="Thèmes de l’année" sub="Décor de l’appli selon la période" />
     <div className="pad stack page" style={{ maxWidth: 720 }}>
       {auj ? <div className="tbanner" style={{ background: `linear-gradient(135deg,${auj.theme.c1},${auj.theme.c2})` }}><span className="tb-img">{auj.theme.masc.slice(0, 2).map(m => <img key={m} src={img(m)} alt="" />)}</span><div className="grow"><b>En ce moment : {auj.theme.nom}</b><small>Jusqu’au {frCourtTh(auj.fin)}</small></div></div>
@@ -192,7 +195,16 @@ export function Themes() {
       <Seg label="Style du décor" value={p.style} onChange={v => save({ style: v as any })} opts={[['complet', 'Complet (avec animaux)'], ['sobre', 'Sobre (couleurs seules)']]} />
       <div className="sec">Événements</div>
       <div className="card" style={{ paddingTop: 0, paddingBottom: 0 }}>{THEMES.map(t => <div key={t.id} className="row" style={{ gap: 10 }}><img className="timg" src={img(t.masc[0])} alt="" /><div className="grow">
-        <Toggle label={t.nom} sub={`${quand(t.id)} · ${t.duree}`} value={!p.off.includes(t.id)} onChange={v => save({ off: v ? p.off.filter(x => x !== t.id) : [...p.off, t.id] })} /></div></div>)}</div>
+        <Toggle label={t.nom} sub={`${quand(t.id)} · ${t.duree}`} value={!p.off.includes(t.id)} onChange={v => save({ off: v ? p.off.filter(x => x !== t.id) : [...p.off, t.id] })} /></div>
+        <button className="ib" style={{ color: 'var(--vert)' }} aria-label={`Changer les dates : ${t.nom}`} onClick={() => ouvrir(t.id)}><Ic n="cal" s={20} /></button></div>)}</div>
+      <p className="tiny muted">Touche le calendrier à droite d’un thème pour choisir toi-même ses dates. Sinon, elles sont calculées automatiquement chaque année.</p>
+      {ed && <Sheet title={`Dates : ${themeDe(ed.id).nom}`} onClose={() => setEd(null)}>
+        <p className="small muted">Dates automatiques : du {frCourtTh(ed.auto.debut)} au {frCourtTh(ed.auto.fin)} ; avec tes dates, le thème s’affiche tout seul entre les deux dates choisies.</p>
+        <div className="g2"><T label="Du" type="date" value={ed.debut} onChange={(v: string) => setEd({ ...ed, debut: v })} /><T label="Au" type="date" value={ed.fin} onChange={(v: string) => setEd({ ...ed, fin: v })} /></div>
+        <div className="row end" style={{ marginTop: 12, gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn ghost" onClick={async () => { const perso = { ...p.perso }; delete perso[ed.cle]; await save({ perso }); setEd(null); toast('Dates automatiques rétablies'); }}>Dates automatiques</button>
+          <button className="btn" onClick={async () => { if (!ed.debut || !ed.fin || ed.debut > ed.fin) return toast('La date de fin doit suivre la date de début'); await save({ perso: { ...p.perso, [ed.cle]: { debut: ed.debut, fin: ed.fin } } }); setEd(null); toast('Dates enregistrées'); }}>Enregistrer</button></div>
+      </Sheet>}
       <p className="tiny muted">Quand deux thèmes tombent les mêmes jours, le plus important gagne : Nouvel an, Noël, Halloween, Pâques, Carnaval, Grandes vacances, puis les saisons. Les couleurs des animaux, des week-ends et des jours fériés ne changent jamais.</p>
       <p className="tiny muted">L’icône de l’appli sur l’écran du téléphone reste le logo habituel : Android ne permet pas à une appli installée depuis Chrome de la changer toute seule.</p>
     </div></>;

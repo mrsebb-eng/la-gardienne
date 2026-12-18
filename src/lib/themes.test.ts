@@ -33,3 +33,11 @@ describe('thèmes de l’année', () => {
     for (const t of THEMES) expect(LOGODECO[t.id]().length).toBeGreaterThan(50);
   });
 });
+describe('dates choisies dans les réglages', () => {
+  it('remplacent les dates automatiques', () => {
+    const prefs = { ...PREFS_DEFAUT, perso: { 'halloween-2027': { debut: '2027-10-20', fin: '2027-11-02' } } };
+    expect(periodeDuJour('2027-10-21', prefs)?.id).toBe('halloween');
+    expect(periodeDuJour('2027-11-02', prefs)?.id).toBe('halloween');
+    expect(periodeDuJour('2027-10-21')).toBeNull();
+  });
+});

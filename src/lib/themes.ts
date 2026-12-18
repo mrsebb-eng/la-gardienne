@@ -51,8 +51,14 @@ export function periodes(y: number): Periode[] {
   ];
 }
 
-export interface ThemePrefs { actif: boolean; style: 'complet' | 'sobre'; off: ThemeId[] }
-export const PREFS_DEFAUT: ThemePrefs = { actif: true, style: 'complet', off: [] };
+/** perso : dates choisies à la main, par occurrence (clé « id-année de fin », ex. noel-2026). */
+export interface ThemePrefs { actif: boolean; style: 'complet' | 'sobre'; off: ThemeId[]; perso: Record<string, { debut: string; fin: string }> }
+export const PREFS_DEFAUT: ThemePrefs = { actif: true, style: 'complet', off: [], perso: {} };
+export const clePerso = (p: Periode) => `${p.id}-${p.fin.slice(0, 4)}`;
+/** Périodes de l'année y, avec les dates modifiées dans les réglages. */
+export function periodesPerso(y: number, perso: ThemePrefs['perso'] = {}): (Periode & { perso?: boolean })[] {
+  return periodes(y).map(p => { const o = perso[clePerso(p)]; return o && o.debut && o.fin && o.debut <= o.fin ? { ...p, debut: o.debut, fin: o.fin, perso: true } : p; });
+}
 // Copie non chiffrée des préférences (rien de personnel) : l'écran de lancement s'affiche avant le mot de passe.
 const LS = 'gardienne-themes';
 export function prefsLocales(): ThemePrefs { try { return { ...PREFS_DEFAUT, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { return PREFS_DEFAUT; } }
@@ -62,7 +68,7 @@ export function memoriserPrefs(p: ThemePrefs) { try { localStorage.setItem(LS, J
 export function periodeDuJour(j: string, prefs: ThemePrefs = PREFS_DEFAUT): (Periode & { theme: Theme }) | null {
   if (!prefs.actif) return null;
   const y = parse(j).getFullYear();
-  const ps = [...periodes(y), ...periodes(y + 1)].filter(p => p.debut <= j && j <= p.fin && !prefs.off.includes(p.id));
+  const ps = [...periodesPerso(y - 1, prefs.perso), ...periodesPerso(y, prefs.perso), ...periodesPerso(y + 1, prefs.perso)].filter(p => p.debut <= j && j <= p.fin && !prefs.off.includes(p.id));
   ps.sort((a, b) => PRIO.indexOf(a.id) - PRIO.indexOf(b.id));
   return ps[0] ? { ...ps[0], theme: theme(ps[0].id) } : null;
 }
