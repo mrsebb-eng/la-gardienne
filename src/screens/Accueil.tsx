@@ -6,6 +6,7 @@ import { today, frLong, heure, diffDays, addDays } from '../lib/dates';
 import { all } from '../lib/db';
 import { eur } from '../lib/pricing';
 import { mettreAJour } from '../lib/update';
+import { useTheme, ThemeStrip, ThemeBanner } from '../ui/theme';
 export function MajButton() {
   const [p, setP] = useState<number | null>(null), [t, setT] = useState(''); const { toast, confirm } = useUI(); const s = settings();
   const run = async () => {
@@ -22,10 +23,12 @@ export function Accueil() {
   const rap = computeRappels(d, d).filter(r => r.etat !== 'fait'); const imp = impayes(); const att = attentesDisponibles(); const ina = inactifs();
   const mois = d.slice(0, 7); const enc = all('paiements').filter(p => p.date?.startsWith(mois)).reduce((a, p) => a + +p.montant, 0);
   const sauve = s.derniereSauvegarde ? diffDays(s.derniereSauvegarde.slice(0, 10), d) : null; const creneaux = resasDuJour(d).filter(r => typeOf(r.typeId).mode === 'creneau');
-  const dueSave = sauve == null || sauve >= s.sauvegardeJours;
+  const dueSave = sauve == null || sauve >= s.sauvegardeJours; const th = useTheme();
   return <>
-    <Top title={<span className="yt" style={{ fontSize: 24 }}>Bonjour !</span>} sub={frLong(d)} actions={<button className="ib" aria-label="Rappels" onClick={() => go('rappels')}><Ic n="bell" />{rap.length > 0 && <span className="cnt">{rap.length}</span>}</button>} />
+    <Top title={<span className="yt" style={{ fontSize: 24 }}>{th?.theme.msg || 'Bonjour !'}</span>} sub={frLong(d)} actions={<button className="ib" aria-label="Rappels" onClick={() => go('rappels')}><Ic n="bell" />{rap.length > 0 && <span className="cnt">{rap.length}</span>}</button>} />
+    <ThemeStrip />
     <div className="pad stack page">
+      <ThemeBanner />
       <div className="row"><button className="btn grow" onClick={() => go('resa/new?d=' + d)}><Ic n="plus" s={20} />Nouvelle réservation</button><button className="btn ghost" onClick={() => go('agenda')}><Ic n="cal" s={20} />Agenda</button></div>
       {(sauve == null || sauve > 14) && <button className="warn err" style={{ width: '100%', textAlign: 'left' }} onClick={() => go('sauvegarde')}><Ic n="alert" />{sauve == null ? 'Aucune sauvegarde faite pour l’instant. Fais-en une maintenant.' : `Dernière sauvegarde il y a ${sauve} jours. Pense à sauvegarder.`}</button>}
       {sauve != null && sauve <= 14 && dueSave && <button className="warn" style={{ width: '100%', textAlign: 'left' }} onClick={() => go('sauvegarde')}><Ic n="cloud" />Rappel : c’est le moment de faire ta sauvegarde.</button>}

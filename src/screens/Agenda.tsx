@@ -4,6 +4,8 @@ import { cap, monthGrid, today, holiday, dow, vacance, MOIS, JOURS_C, addDays, f
 import { conflits } from '../lib/relations';
 import { actives, covers, animal, typeOf, types, charge, settings, mouvements, presents, animaux, maitreDe, nomMaitre } from '../lib/store';
 import { textOn } from '../lib/colors';
+import { themeCase, ThemeStrip } from '../ui/theme';
+import { img } from '../lib/themes';
 const filt = { types: [] as string[], animaux: [] as string[] };
 const pass = (r: any) => (!filt.types.length || filt.types.includes(r.typeId)) && (!filt.animaux.length || r.animaux?.some((a: string) => filt.animaux.includes(a)));
 export const dayItems = (d: string) => { const o: { a: any; t: any; r: any }[] = []; for (const r of actives()) if (covers(r, d) && pass(r)) for (const id of r.animaux || []) { const a = animal(id); if (a) o.push({ a, t: typeOf(r.typeId), r }); } return o; };
@@ -12,10 +14,10 @@ function Month({ d, onDay }: { d: string; onDay: (x: string) => void }) {
   const y = +d.slice(0, 4), m = +d.slice(5, 7) - 1; const days = monthGrid(y, m); const s = settings(); const lp = useRef<any>();
   return <><div className="grid7" role="row">{JOURS_C.map(j => <div key={j} className="wd">{j}</div>)}</div>
     <div className="grid7" role="grid" aria-label={`${MOIS[m]} ${y}`}>{days.map(x => {
-      const it = dayItems(x); const h = holiday(x); const v = vacance(x, s.vacancesExtra); const c = charge(x); const n = presents(x).length;
+      const it = dayItems(x); const h = holiday(x); const th = themeCase(x); const v = vacance(x, s.vacancesExtra); const c = charge(x); const n = presents(x).length;
       return <button key={x} className={cls(x, d.slice(0, 7))} aria-label={`${frLong(x)}${h ? ', ' + h : ''}${v ? ', ' + v : ''}, ${n} ${n > 1 ? 'animaux' : 'animal'}`}
         onClick={() => onDay(x)} onPointerDown={() => { lp.current = setTimeout(() => { lp.current = 'done'; go('resa/new?d=' + x); }, 600); }} onPointerUp={() => lp.current !== 'done' && clearTimeout(lp.current)} onPointerLeave={() => clearTimeout(lp.current)}>
-        {v && <i className="vac" title={v} />}<span className="n">{+x.slice(8)}{c === 'complet' && <span aria-label="au-delà du seuil" style={{ color: 'var(--err)' }}>⚠</span>}</span>
+        {v && <i className="vac" title={v} />}{th && <i className="thm" style={{ background: `linear-gradient(90deg,${th.c1},${th.c2})` }} />}<span className="n">{+x.slice(8)}{th && <img className="thi" src={img(th.ic)} alt="" title={th.nom} />}{c === 'complet' && <span aria-label="au-delà du seuil" style={{ color: 'var(--err)' }}>⚠</span>}</span>
         <i className={'load ' + c} />{h && <span className="fn">{h}</span>}
         <span className="pills">{it.slice(0, 3).map((o, i) => <span key={i} className="pill" style={{ background: o.a.couleur, color: textOn(o.a.couleur) }} title={`${o.a.nom} · ${o.t.label}`}>{o.t.icon}</span>)}{it.length > 3 && <span className="pill" style={{ background: 'var(--txt)', color: '#fff' }}>+{it.length - 3}</span>}</span>
       </button>;
@@ -71,6 +73,7 @@ export function Agenda({ q }: { q: URLSearchParams }) {
     <Top title="Agenda" sub={nf ? `${nf} filtre${nf > 1 ? 's' : ''} actif${nf > 1 ? 's' : ''}` : undefined} actions={<>
       <button className="ib" aria-label="Liste d’attente" onClick={() => go('attente')}><Ic n="wait" /></button>
       <button className="ib" aria-label="Filtres" onClick={() => setF(true)}><Ic n="filter" />{nf > 0 && <span className="cnt">{nf}</span>}</button></>} />
+    <ThemeStrip />
     <div className="page">
       <div className="pad" style={{ paddingBottom: 0 }}><Seg label="Vue" value={v} onChange={x => set(x, d)} opts={[['mois', 'Mois'], ['semaine', 'Semaine'], ['jour', 'Jour']]} /></div>
       <div className="cal-h"><button className="ib" style={{ color: 'var(--vert)' }} aria-label="Précédent" onClick={() => step(-1)}><Ic n="left" /></button><h2>{title}</h2>

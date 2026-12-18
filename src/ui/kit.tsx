@@ -2,6 +2,7 @@ import React, { useEffect, useState, useSyncExternalStore, createContext, useCon
 import * as db from '../lib/db';
 import { faceOf } from '../lib/store';
 import { textOn } from '../lib/colors';
+import { ThemeLogo } from './theme';
 
 export const useData = () => useSyncExternalStore(db.subscribe, () => db.version);
 // --- Router (hash) ---
@@ -73,7 +74,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
 export function Top({ title, sub, backTo, actions }: { title: React.ReactNode; sub?: React.ReactNode; backTo?: string | true; actions?: React.ReactNode }) {
   return <header className="top">
     {backTo ? <button className="ib" aria-label="Retour" onClick={() => backTo === true ? back() : go(backTo)}><Ic n="back" /></button> : null}
-    <button className="ib lg" aria-label="Accueil" onClick={() => go('accueil')}><Logo s={backTo ? 34 : 42} /></button>
+    <button className="ib lg" aria-label="Accueil" onClick={() => go('accueil')}><ThemeLogo s={backTo ? 34 : 42} /></button>
     <div className="tt"><h1>{title}</h1>{sub && <small>{sub}</small>}</div>{actions}
   </header>;
 }

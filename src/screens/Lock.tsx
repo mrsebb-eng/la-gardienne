@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import * as db from '../lib/db';
-import { Logo, T, useUI } from '../ui/kit';
+import { T, useUI } from '../ui/kit';
+import { ThemeLogo } from '../ui/theme';
 const force = (p: string) => { let s = 0; if (p.length >= 8) s++; if (p.length >= 12) s++; if (/[A-Z]/.test(p) && /[a-z]/.test(p)) s++; if (/\d/.test(p)) s++; if (/[^\w]/.test(p)) s++; return s; };
 export function Lock({ mode, onOpen }: { mode: 'new' | 'locked'; onOpen: () => void }) {
   const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [ok, setOk] = useState(false), [show, setShow] = useState(false);
@@ -15,7 +16,7 @@ export function Lock({ mode, onOpen }: { mode: 'new' | 'locked'; onOpen: () => v
     }
   };
   return <form className="lock" onSubmit={go}>
-    <Logo s={120} /><h1>La Gardienne de vos Compagnons</h1>
+    <ThemeLogo s={120} /><h1>La Gardienne de vos Compagnons</h1>
     <div className="card">
       <h2 style={{ fontSize: 20, marginBottom: 6 }}>{mode === 'new' ? 'Crée ton mot de passe' : 'Bon retour !'}</h2>
       <p className="muted small" style={{ marginTop: 0 }}>{mode === 'new' ? "Il protège toutes les données de l'application, qui restent uniquement sur cet appareil. Il sera demandé à chaque ouverture." : 'Entre ton mot de passe pour ouvrir l’application.'}</p>

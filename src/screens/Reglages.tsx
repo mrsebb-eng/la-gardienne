@@ -10,16 +10,18 @@ import { exportBackup, readBackup, importBackup, resume } from '../lib/backup';
 import { share, download, pick } from '../lib/files';
 import { MajButton } from './Accueil';
 import { igConnected } from '../lib/instagram';
+import { THEMES, periodes, periodeDuJour, img, type ThemeId, type ThemePrefs } from '../lib/themes';
+import { prefsThemes } from '../ui/theme';
 const M: [string, string, string, string][] = [
   ['compta', 'euro', 'Comptabilité', 'Encaissé, dépenses, solde du mois'], ['impayes', 'alert', 'Impayés', 'Acomptes et soldes en retard'], ['km', 'car', 'Kilométrage', 'Déplacements et promenades'], ['stats', 'chart', 'Rapports et statistiques', 'Revenus, occupation, meilleurs clients, export PDF / Excel'],
   ['videos', 'video', 'Vidéos pub', 'Tes vidéos et Reels Instagram'], ['attente', 'wait', 'Liste d’attente', 'Demandes à placer'], ['rappels', 'bell', 'Rappels et notifications', 'Du jour, à venir, programmés'],
   ['tarifs', 'euro', 'Tarifs', 'Prix et tranches horaires'], ['modele', 'doc', 'Modèle de décompte', 'Coordonnées, IBAN, mentions'], ['types', 'list', 'Types de prestation', 'Icônes et libellés'],
-  ['parametres', 'gear', 'Paramètres', 'Agenda, seuils, clinique, mot de passe'], ['sync', 'refresh', 'Synchronisation', 'Mêmes données sur téléphone et tablette (Google Drive)'], ['sauvegarde', 'cloud', 'Sauvegarde, export et import', 'Fichier chiffré, changer d’appareil'],
+  ['themes', 'palette', 'Thèmes de l’année', 'Décor de Noël, Halloween, Pâques, saisons…'], ['parametres', 'gear', 'Paramètres', 'Agenda, seuils, clinique, mot de passe'], ['sync', 'refresh', 'Synchronisation', 'Mêmes données sur téléphone et tablette (Google Drive)'], ['sauvegarde', 'cloud', 'Sauvegarde, export et import', 'Fichier chiffré, changer d’appareil'],
 ];
 export function Plus() {
   return <><Top title="Plus" />
     <div className="pad stack page" style={{ maxWidth: 760 }}><div className="list">{M.map(([k, i, l, s]) => <button key={k} className="item" onClick={() => go(k)}><span className="ava" style={{ '--c': 'var(--we)', width: 42, height: 42, color: 'var(--vert)', boxShadow: 'none' } as any}><Ic n={i} /></span><div className="b"><b>{l}</b><small>{s}</small></div><Ic n="right" s={18} /></button>)}</div>
-      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.12.0 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
+      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.13.0 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
 }
 const EVTS: [string, string][] = [['arrivee', 'Arrivée'], ['depart', 'Départ'], ['creneau', 'Début de promenade, déplacement ou rencontre'], ['acompte', 'Échéance d’acompte'], ['vaccin', 'Vaccin / vermifuge'], ['medicament', 'Médicament']];
 function RuleEditor({ r, onClose }: { r: any; onClose: () => void }) {
@@ -175,3 +177,24 @@ export function SyncBandeau() {
     {e.statut === 'auth' ? 'Synchronisation en pause : reconnecte-toi à Google.' : 'Synchronisation en échec : ' + (e.message || '')}
     <button className="btn sm" disabled={b} onClick={go2}>Synchroniser</button></div>;
 }
+export function Themes() {
+  const p = prefsThemes(); const y = +today().slice(0, 4); const auj = periodeDuJour(today(), p);
+  const save = async (x: Partial<ThemePrefs>) => { await saveSettings({ themes: { ...p, ...x } } as any); };
+  // Les prochaines périodes, à partir d'aujourd'hui (sur 12 mois)
+  const proch = [...periodes(y), ...periodes(y + 1)].filter(x => x.fin >= today()).slice(0, 10);
+  const quand = (id: ThemeId) => { const x = proch.find(z => z.id === id); return x ? `${frCourtTh(x.debut)} → ${frCourtTh(x.fin)}` : ''; };
+  return <><Top backTo title="Thèmes de l’année" sub="Décor de l’appli selon la période" />
+    <div className="pad stack page" style={{ maxWidth: 720 }}>
+      {auj ? <div className="tbanner" style={{ background: `linear-gradient(135deg,${auj.theme.c1},${auj.theme.c2})` }}><span className="tb-img">{auj.theme.masc.slice(0, 2).map(m => <img key={m} src={img(m)} alt="" />)}</span><div className="grow"><b>En ce moment : {auj.theme.nom}</b><small>Jusqu’au {frCourtTh(auj.fin)}</small></div></div>
+        : <p className="small muted">Aucun thème en ce moment.</p>}
+      <div className="card"><Toggle label="Thèmes automatiques" sub="Le décor change tout seul selon la date" value={p.actif} onChange={v => save({ actif: v })} /></div>
+      <div className="sec">Style du décor</div>
+      <Seg label="Style du décor" value={p.style} onChange={v => save({ style: v as any })} opts={[['complet', 'Complet (avec animaux)'], ['sobre', 'Sobre (couleurs seules)']]} />
+      <div className="sec">Événements</div>
+      <div className="card" style={{ paddingTop: 0, paddingBottom: 0 }}>{THEMES.map(t => <div key={t.id} className="row" style={{ gap: 10 }}><img className="timg" src={img(t.masc[0])} alt="" /><div className="grow">
+        <Toggle label={t.nom} sub={`${quand(t.id)} · ${t.duree}`} value={!p.off.includes(t.id)} onChange={v => save({ off: v ? p.off.filter(x => x !== t.id) : [...p.off, t.id] })} /></div></div>)}</div>
+      <p className="tiny muted">Quand deux thèmes tombent les mêmes jours, le plus important gagne : Nouvel an, Noël, Halloween, Pâques, Carnaval, Grandes vacances, puis les saisons. Les couleurs des animaux, des week-ends et des jours fériés ne changent jamais.</p>
+      <p className="tiny muted">L’icône de l’appli sur l’écran du téléphone reste le logo habituel : Android ne permet pas à une appli installée depuis Chrome de la changer toute seule.</p>
+    </div></>;
+}
+const frCourtTh = (s: string) => { const [, m, d] = s.split('-'); return `${+d} ${['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'][+m - 1]}`; };

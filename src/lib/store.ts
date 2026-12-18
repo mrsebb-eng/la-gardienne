@@ -1,3 +1,4 @@
+import { PREFS_DEFAUT, type ThemePrefs } from './themes';
 import * as db from './db';
 import { all, get, put } from './db';
 import { DEFAULT_TRANCHES, calcGarde, type Prix, round2, total, type Tranches } from './pricing';
@@ -61,6 +62,7 @@ export const DEFAULT_SETTINGS = {
   carnet: 'Merci de me confier le carnet de vaccination de votre compagnon (ou une copie) lors de son arrivée.',
   rgpd: 'Vos données servent uniquement à la gestion des gardes ; vous pouvez demander leur effacement à tout moment.',
   contratModele: CONTRAT_MODELE, vacancesExtra: [] as [string, string, string][],
+  themes: { ...PREFS_DEFAUT } as ThemePrefs,
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 export const settings = (): Settings => ({ ...DEFAULT_SETTINGS, ...(get('settings', 'main') || {}) });
