@@ -55,6 +55,8 @@ function Routes() {
       {NAV.map(([k, i, l]) => <button key={k} className={active === k ? 'on' : ''} aria-current={active === k ? 'page' : undefined} onClick={() => go(k)}><Ic n={i} /><span>{l}</span></button>)}
     </nav>
     <main className="main">{db.memoire && <div className="offline" style={{ background: 'var(--info)' }}>Aperçu : ce navigateur ne conserve pas les données. Installe l’application pour l’utiliser pour de vrai.</div>}{db.readonly && <div className="offline" style={{ background: 'var(--info)' }}>Appareil en lecture seule : les données ont été transférées sur un autre appareil.</div>}
+      {db.ecritureRatee && <div className="warn err" style={{ borderRadius: 0, justifyContent: 'center' }} role="alert"><Ic n="alert" s={18} />Ta dernière modification n’est pas enregistrée. Libère de la place sur le téléphone, puis recommence.</div>}
+      {db.illisibles > 0 && <div className="warn err" style={{ borderRadius: 0, justifyContent: 'center' }} role="alert"><Ic n="alert" s={18} />{db.illisibles} élément{db.illisibles > 1 ? 's' : ''} impossible{db.illisibles > 1 ? 's' : ''} à lire. Le reste est intact.<button className="btn sm" onClick={() => go('sauvegarde')}>Restaurer</button></div>}
       <MajBandeau /><SyncBandeau /><Offline />{page}</main>
     <Visionneuse /><ThemeColors />
   </div>;
@@ -77,12 +79,19 @@ function Reminders() {
   }, []);
   return null;
 }
+function Panne() {
+  return <div className="lock"><ThemeLogo s={120} /><h1>La Gardienne de vos Compagnons</h1>
+    <div className="card" role="alert"><h2 style={{ fontSize: 20, marginBottom: 6 }}>Tes données ne répondent pas</h2>
+      <p>Le téléphone n’arrive pas à les lire pour l’instant. L’application n’a rien effacé.</p>
+      <p>Touche « Réessayer ». Si le message revient, libère un peu de place et redémarre le téléphone. <b>Ne désinstalle pas l’application</b> et n’efface pas les données de Chrome.</p>
+      <button className="btn block" onClick={() => location.reload()}><Ic n="refresh" s={18} />Réessayer</button></div></div>;
+}
 export default function App() {
-  const [boot, setBoot] = useState<'loading' | 'new' | 'locked'>('loading'); const [splash, setSplash] = useState(true); const [open, setOpen] = useState(false);
-  useEffect(() => { preloadGoogle(); Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(() => setBoot('new')); }, []);
-  const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); if (location.hash.length < 3) location.hash = '#/accueil'; };
+  const [boot, setBoot] = useState<'loading' | 'new' | 'locked' | 'panne'>('loading'); const [splash, setSplash] = useState(true); const [open, setOpen] = useState(false);
+  useEffect(() => { preloadGoogle(); Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(() => setBoot('panne')) /* jamais « nouvelle appli » si la lecture échoue */; }, []);
+  const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); db.demanderPersistance(); db.copier().catch(e => console.error('copie automatique', e)); if (location.hash.length < 3) location.hash = '#/accueil'; };
   return <UIProvider>
     {splash && <Splash ready={boot !== 'loading'} onDone={() => setSplash(false)} />}
-    {boot !== 'loading' && (open ? <><Routes /><Reminders /></> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}
+    {boot !== 'loading' && (open ? <><Routes /><Reminders /></> : boot === 'panne' ? <Panne /> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}
   </UIProvider>;
 }

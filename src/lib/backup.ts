@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { dumpAll, replaceAll, SCHEMA } from './db';
+import { dumpAll, replaceAll, completer, copier, SCHEMA } from './db';
 import { kek, rand, encBytes, decBytes, b64, unb64, enc, dec, gzip, gunzip, ITER } from './crypto';
 const MAGIC = enc.encode('GARDIENNE-SAUV1');
 export async function exportBackup(pw: string): Promise<Blob> {
@@ -17,9 +17,10 @@ export async function readBackup(file: Blob, pw: string) {
   if (j.schema > SCHEMA) throw new Error("Cette sauvegarde vient d'une version plus récente de l'application. Mettez l'application à jour d'abord.");
   return j;
 }
-export async function importBackup(j: any) {
+export async function importBackup(j: any, remplacer = false) {
   const blobs: Record<string, { type: string; bytes: Uint8Array }> = {};
   for (const [k, v] of Object.entries<any>(j.blobs || {})) blobs[k] = { type: v.type, bytes: unb64(v.b64) };
-  await replaceAll({ data: j.data, blobs });
+  await copier('avant'); // retour en arrière possible
+  if (remplacer) await replaceAll({ data: j.data, blobs }); else await completer({ data: j.data, blobs });
 }
 export const resume = (j: any) => ({ date: j.date, animaux: Object.keys(j.data?.animaux || {}).length, maitres: Object.keys(j.data?.maitres || {}).length, resas: Object.keys(j.data?.resas || {}).length, photos: Object.keys(j.blobs || {}).length });

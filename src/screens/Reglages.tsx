@@ -2,12 +2,12 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import * as sync from '../lib/sync';
 import * as gg from '../lib/google';
 import { Top, Ic, go, T, Sel, Toggle, Seg, useUI, Empty, Sheet, Badge } from '../ui/kit';
-import { all, get, put, del, changePassword, setReadonly, readonly } from '../lib/db';
+import { all, get, put, del, changePassword, setReadonly, readonly, copies, restaurerCopie, persistant, type Copie } from '../lib/db';
 import { settings, saveSettings, types, typeOf, animaux, DEFAULT_RULES } from '../lib/store';
 import { computeRappels, setEtat } from '../lib/notifs';
 import { today, addDays, fr, frLong, VACANCES } from '../lib/dates';
 import { exportBackup, readBackup, importBackup, resume } from '../lib/backup';
-import { share, download, pick } from '../lib/files';
+import { share, download, pick, partageAnnule } from '../lib/files';
 import { MajButton } from './Accueil';
 import { igConnected } from '../lib/instagram';
 import { THEMES, periodesPerso, periodes, periodeDuJour, img, clePerso, theme as themeDe, type ThemeId, type ThemePrefs, type Periode } from '../lib/themes';
@@ -21,7 +21,7 @@ const M: [string, string, string, string][] = [
 export function Plus() {
   return <><Top title="Plus" />
     <div className="pad stack page" style={{ maxWidth: 760 }}><div className="list">{M.map(([k, i, l, s]) => <button key={k} className="item" onClick={() => go(k)}><span className="ava" style={{ '--c': 'var(--we)', width: 42, height: 42, color: 'var(--vert)', boxShadow: 'none' } as any}><Ic n={i} /></span><div className="b"><b>{l}</b><small>{s}</small></div><Ic n="right" s={18} /></button>)}</div>
-      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.13.0 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
+      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.14.0 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
 }
 const EVTS: [string, string][] = [['arrivee', 'Arrivée'], ['depart', 'Départ'], ['creneau', 'Début de promenade, déplacement ou rencontre'], ['acompte', 'Échéance d’acompte'], ['vaccin', 'Vaccin / vermifuge'], ['medicament', 'Médicament']];
 function RuleEditor({ r, onClose }: { r: any; onClose: () => void }) {
@@ -93,15 +93,18 @@ export function Types() {
         <button className="btn" onClick={async () => { if (!ed.label) return toast('Libellé obligatoire'); const t = await put('types', ed); if (!all('tarifs').some(x => x.typeId === t.id)) await put('tarifs', { typeId: t.id, semaine: null, weekend: null, ferie: null, unite: 'passage', effet: today() }); setEd(null); toast('Enregistré'); }}>Enregistrer</button></div></Sheet>}</>;
 }
 export function Sauvegarde() {
-  const { toast, confirm } = useUI(); const s = settings(); const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [busy, setBusy] = useState(''); const [imp, setImp] = useState<{ f: File; pw: string } | null>(null);
+  const { toast, confirm } = useUI(); const s = settings(); const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [busy, setBusy] = useState(''); const [imp, setImp] = useState<{ f: File; pw: string } | null>(null); const [rempl, setRempl] = useState(false); const [cop, setCop] = useState<Copie[]>([]);
+  const lireCopies = () => copies().then(setCop).catch(() => { }); useEffect(() => { lireCopies(); }, []);
+  const restaurer = async (c: Copie) => { if (!(await confirm({ title: 'Revenir à cette copie ?', text: `Copie du ${new Date(c.date).toLocaleString('fr-BE')} : ${c.n.animaux} animaux, ${c.n.maitres} maîtres, ${c.n.resas} réservations. Ce qui a été ajouté depuis sera retiré, aussi sur tes autres appareils synchronisés. L’état actuel est copié avant.`, ok: 'Restaurer', danger: true }))) return;
+    setBusy('Restauration…'); try { await restaurerCopie(c.id); toast('Copie restaurée'); } catch (e: any) { toast(e.message); } setBusy(''); lireCopies(); };
   useEffect(() => { if (location.hash.includes('import=1')) choose(); }, []);
   const exp = async () => { if (pw.length < 6) return toast('Mot de passe de 6 caractères au minimum'); if (pw !== pw2) return toast('Les mots de passe ne correspondent pas');
     setBusy('Préparation du fichier chiffré…'); try { const b = await exportBackup(pw); const f = new File([b], `Gardienne-sauvegarde-${today()}.gardienne`, { type: 'application/octet-stream' });
-      if (!(await share({ title: f.name, files: [f] }))) download(f, f.name); await saveSettings({ derniereSauvegarde: new Date().toISOString() }); toast('Sauvegarde prête'); setPw(''); setPw2(''); } catch (e: any) { toast(e.message); } setBusy(''); };
+      if (!(await share({ title: f.name, files: [f] }))) download(f, f.name); if (partageAnnule) { toast('Partage annulé : aucune sauvegarde enregistrée'); setBusy(''); return; } await saveSettings({ derniereSauvegarde: new Date().toISOString() }); toast('Sauvegarde prête'); setPw(''); setPw2(''); } catch (e: any) { toast(e.message); } setBusy(''); };
   async function choose() { const [f] = await pick('.gardienne,application/octet-stream,*/*'); if (f) setImp({ f, pw: '' }); }
   const doImport = async () => { if (!imp) return; setBusy('Lecture du fichier…'); try { const j = await readBackup(imp.f, imp.pw); const r = resume(j);
-      if (await confirm({ title: 'Remplacer toutes les données de cet appareil ?', text: `Sauvegarde du ${new Date(r.date).toLocaleString('fr-BE')} : ${r.animaux} animaux, ${r.maitres} maîtres, ${r.resas} réservations, ${r.photos} photos. Les données actuelles de cet appareil seront remplacées.`, ok: 'Importer', danger: true })) {
-        setBusy('Import en cours…'); await importBackup(j); await setReadonly(false); toast('Import terminé'); setImp(null); go('accueil'); } } catch (e: any) { toast(e.message); } setBusy(''); };
+      if (await confirm({ title: rempl ? 'Remplacer toutes les données ?' : 'Ajouter cette sauvegarde à tes données ?', text: `Sauvegarde du ${new Date(r.date).toLocaleString('fr-BE')} : ${r.animaux} animaux, ${r.maitres} maîtres, ${r.resas} réservations, ${r.photos} photos. ${rempl ? 'Tout ce qui n’est pas dans ce fichier sera supprimé, aussi sur tes autres appareils synchronisés.' : 'Rien n’est supprimé : pour chaque fiche, la version la plus récente est gardée.'}`, ok: rempl ? 'Tout remplacer' : 'Ajouter', danger: rempl })) {
+        setBusy('Import en cours…'); await setReadonly(false); await importBackup(j, rempl); toast('Import terminé'); setImp(null); go('accueil'); } } catch (e: any) { toast(e.message); } setBusy(''); };
   return <><Top backTo title="Sauvegarde, export et import" />
     <div className="pad stack page" style={{ maxWidth: 680 }}>
       <div className="card row sb"><div><b>Dernière sauvegarde</b><div className="small muted">{s.derniereSauvegarde ? new Date(s.derniereSauvegarde).toLocaleString('fr-BE', { dateStyle: 'long', timeStyle: 'short' }) : 'Jamais'}</div></div><Badge k={s.derniereSauvegarde ? 'ok' : 'err'}>{s.derniereSauvegarde ? 'OK' : 'À faire'}</Badge></div>
@@ -109,10 +112,14 @@ export function Sauvegarde() {
         <T label="Mot de passe du fichier" type="password" value={pw} onChange={setPw} autoComplete="new-password" /><T label="Confirme" type="password" value={pw2} onChange={setPw2} autoComplete="new-password" />
         <div className="warn small" style={{ marginBottom: 10 }}>Sans ce mot de passe, le fichier ne pourra pas être ouvert.</div>
         <button className="btn block" disabled={!!busy} onClick={exp}><Ic n="download" s={18} />Exporter et partager</button></div>
-      <div className="card"><h3><Ic n="restore" s={20} />Importer une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Pour passer à un autre appareil ou mettre la tablette à jour. L’import remplace toutes les données de cet appareil, après confirmation.</p>
+      <div className="card"><h3><Ic n="restore" s={20} />Importer une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Pour passer à un autre appareil ou mettre la tablette à jour. L’import complète tes données sans rien supprimer, sauf si tu choisis de tout remplacer.</p>
         {!imp ? <button className="btn ghost block" disabled={!!busy || readonly} onClick={choose}><Ic n="upload" s={18} />Choisir le fichier</button> : <>
           <div className="small"><b>{imp.f.name}</b> ({Math.round(imp.f.size / 1024)} Ko)</div><T label="Mot de passe du fichier" type="password" value={imp.pw} onChange={(v: string) => setImp({ ...imp, pw: v })} />
+          <Toggle label="Tout remplacer" sub="Supprime ce qui n’est pas dans le fichier" value={rempl} onChange={setRempl} />
           <div className="row end"><button className="btn ghost" onClick={() => setImp(null)}>Annuler</button><button className="btn" disabled={!!busy} onClick={doImport}>Importer</button></div></>}</div>
+      <div className="card"><h3><Ic n="clock" s={20} />Copies automatiques</h3><p className="small muted" style={{ marginTop: 0 }}>Une copie des fiches par jour, sans les photos. Elle sert à revenir en arrière après une erreur. Elle reste sur cet appareil : si le téléphone est perdu ou vidé, seuls Google Drive ou un fichier exporté te sauvent.</p>
+        {cop.length ? <div className="list">{cop.map(c => <div key={c.id} className="item"><div className="b"><b style={{ fontWeight: 600 }}>{new Date(c.date).toLocaleString('fr-BE', { dateStyle: 'medium', timeStyle: 'short' })}</b><small>{c.n.animaux} animaux · {c.n.maitres} maîtres · {c.n.resas} réservations{c.motif === 'avant' ? ' · avant import ou restauration' : ''}</small></div><button className="btn sm ghost" disabled={!!busy || readonly} onClick={() => restaurer(c)}>Restaurer</button></div>)}</div> : <p className="small muted">Aucune copie pour l’instant.</p>}
+        <p className="small" style={{ marginBottom: 0 }}>{persistant ? 'Protection contre le nettoyage automatique : active.' : 'Protection contre le nettoyage automatique : refusée par le navigateur. Installe l’application et autorise les notifications, puis rouvre-la.'}</p></div>
       <div className="card"><h3>Ancien appareil</h3><p className="small muted" style={{ marginTop: 0 }}>Après avoir importé tes données sur le nouvel appareil, passe celui-ci en lecture seule pour éviter de modifier deux versions.</p>
         <Toggle label="Cet appareil est en lecture seule" value={readonly} onChange={async v => { if (v && !(await confirm({ title: 'Passer en lecture seule ?', text: 'Tu pourras consulter les données mais plus les modifier (sauf en important une nouvelle sauvegarde).', ok: 'Lecture seule' }))) return; await setReadonly(v); }} /></div>
       {busy && <div className="warn info">{busy}</div>}

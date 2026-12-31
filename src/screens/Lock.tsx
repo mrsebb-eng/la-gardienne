@@ -10,7 +10,7 @@ export function Lock({ mode, onOpen }: { mode: 'new' | 'locked'; onOpen: () => v
     e.preventDefault(); setErr('');
     if (mode === 'new') {
       if (pw.length < 8) return setErr('8 caractères au minimum.'); if (pw !== pw2) return setErr('Les deux mots de passe ne correspondent pas.'); if (!ok) return setErr('Coche la case pour confirmer que tu as bien noté ton mot de passe.');
-      setBusy(true); await db.createPassword(pw); try { if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission(); } catch { /* */ } toast('Mot de passe créé. Bienvenue !'); onOpen();
+      setBusy(true); try { await db.createPassword(pw); } catch (x: any) { setErr(x.message); setBusy(false); return; } try { if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission(); } catch { /* */ } toast('Mot de passe créé. Bienvenue !'); onOpen();
     } else {
       setBusy(true); try { await db.unlock(pw); onOpen(); } catch (x: any) { setErr(x.message); setBusy(false); }
     }
@@ -20,6 +20,7 @@ export function Lock({ mode, onOpen }: { mode: 'new' | 'locked'; onOpen: () => v
     <div className="card">
       <h2 style={{ fontSize: 20, marginBottom: 6 }}>{mode === 'new' ? 'Crée ton mot de passe' : 'Bon retour !'}</h2>
       <p className="muted small" style={{ marginTop: 0 }}>{mode === 'new' ? "Il protège toutes les données de l'application, qui restent uniquement sur cet appareil. Il sera demandé à chaque ouverture." : 'Entre ton mot de passe pour ouvrir l’application.'}</p>
+      {mode === 'new' && <div className="warn err small" style={{ marginBottom: 10 }}><div><b>Tu avais déjà des fiches ici ?</b> Elles ne sont plus dans le stockage de cet appareil. Crée un mot de passe, puis récupère-les : Plus › Synchronisation (copie Google Drive) ou Plus › Sauvegarde (fichier .gardienne).</div></div>}
       <T label="Mot de passe" type={show ? 'text' : 'password'} value={pw} onChange={setPw} autoFocus autoComplete={mode === 'new' ? 'new-password' : 'current-password'} />
       {mode === 'new' && <><div className="pwbar" aria-hidden="true"><i style={{ width: `${f * 20}%`, background: f < 2 ? 'var(--err)' : f < 4 ? 'var(--att)' : 'var(--ok)' }} /></div>
         <T label="Confirme le mot de passe" type={show ? 'text' : 'password'} value={pw2} onChange={setPw2} autoComplete="new-password" />

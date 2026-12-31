@@ -11,12 +11,13 @@ export async function compress(file: Blob, max = 1600, q = .8): Promise<Blob> {
   const jpg: Blob | null = await new Promise(r => c.toBlob(b => r(b), 'image/jpeg', q));
   return jpg && jpg.size > 0 ? jpg : file;
 }
+export let partageAnnule = false; // dernier partage fermé sans choisir
 export async function share(opts: { title?: string; text?: string; files?: File[] }) {
-  const n: any = navigator;
+  const n: any = navigator; partageAnnule = false;
   try {
     if (opts.files?.length && n.canShare?.({ files: opts.files })) { await n.share(opts); return true; }
     if (!opts.files?.length && n.share) { await n.share(opts); return true; }
-  } catch (e: any) { if (e?.name === 'AbortError') return true; }
+  } catch (e: any) { if (e?.name === 'AbortError') { partageAnnule = true; return true; } }
   if (opts.files?.length) { for (const f of opts.files) download(f, f.name); return true; }
   return false;
 }

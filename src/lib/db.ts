@@ -1,29 +1,52 @@
 // Base locale chiffrée : IndexedDB + AES-GCM. Tout est déchiffré en mémoire après le mot de passe.
 import { kek, newDataKey, wrap, unwrap, encJSON, decJSON, encBytes, decBytes, rand, ITER } from './crypto';
+import { merge, diff } from './merge';
 export const SCHEMA = 1;
 type Enc = { iv: Uint8Array; ct: Uint8Array };
 let idb: IDBDatabase | null = null;
 export let memoire = false; // aperçu sans stockage (navigateur qui refuse IndexedDB)
 let IDB: IDBFactory | null = null;
+export class StockageIllisible extends Error { constructor() { super('Le stockage du téléphone ne répond pas. Tes données ne sont pas effacées : ferme l’application et rouvre-la.'); } }
+const estApercu = () => typeof location !== 'undefined' && /(^|\.)(claude\.ai|claudeusercontent\.com)$/.test(location.hostname);
+const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 async function factory(): Promise<IDBFactory> {
   if (IDB) return IDB;
+  if (!estApercu()) { // appli réelle : jamais de repli en mémoire, sinon elle paraîtrait vide et tout ce qu'on y note serait perdu
+    if (typeof indexedDB === 'undefined') throw new StockageIllisible();
+    return IDB = indexedDB;
+  }
   try { const t = indexedDB.open('gardienne-test'); await new Promise((ok, ko) => { t.onsuccess = ok; t.onerror = ko; }); IDB = indexedDB; }
   catch { const m: any = await import('fake-indexeddb'); IDB = m.indexedDB; memoire = true; }
   return IDB!;
 }
 async function open(): Promise<IDBDatabase> {
   if (idb) return idb; const f = await factory();
+  for (let i = 0; ; i++) { try { return await ouvrir(f); } catch (e) { if (i >= 3) { console.error(e); throw new StockageIllisible(); } await pause(150 * (i + 1)); } }
+}
+function ouvrir(f: IDBFactory): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
     const r = f.open('gardienne', 1);
     r.onupgradeneeded = () => { const d = r.result; for (const s of ['meta', 'recs', 'blobs']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
-    r.onsuccess = () => { idb = r.result; res(idb); }; r.onerror = () => rej(r.error);
+    r.onsuccess = () => { const d = idb = r.result; const perdu = () => { if (idb === d) idb = null; }; d.onclose = perdu; d.onversionchange = () => { d.close(); perdu(); }; res(d); }; r.onerror = () => rej(r.error);
   });
 }
 function tx<T = any>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest | void): Promise<T> {
-  return open().then(d => new Promise((res, rej) => {
-    const t = d.transaction(store, mode); const s = t.objectStore(store); const r = fn(s) as IDBRequest | undefined;
+  return multi([store], mode, t => fn(t.objectStore(store)));
+}
+// Une seule transaction : tout est écrit, ou rien. Si Android a fermé la base en arrière-plan, on la rouvre une fois.
+async function multi<T = any>(stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => IDBRequest | void): Promise<T> {
+  let d = await open(), t: IDBTransaction;
+  try { t = d.transaction(stores, mode); } catch { idb = null; d = await open(); t = d.transaction(stores, mode); }
+  return new Promise((res, rej) => {
+    let r: IDBRequest | undefined; try { r = fn(t) as IDBRequest | undefined; } catch (e) { try { t.abort(); } catch { /* */ } return rej(e); }
     t.oncomplete = () => res(r ? r.result : undefined); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
-  }));
+  });
+}
+// Écriture ratée (mémoire pleine, stockage coupé) : signalée à l'écran jusqu'à la prochaine écriture réussie
+export let ecritureRatee = false;
+async function ecrire<T>(p: Promise<T>): Promise<T> {
+  try { const r = await p; if (ecritureRatee) { ecritureRatee = false; notify(); } return r; }
+  catch (e) { console.error(e); ecritureRatee = true; notify(); throw new Error('Enregistrement impossible : le téléphone n’a pas pu écrire les données. Libère de la place, puis réessaie.'); }
 }
 const metaGet = (k: string) => tx('meta', 'readonly', s => s.get(k));
 const metaSet = (k: string, v: any) => tx('meta', 'readwrite', s => { s.put(v, k); });
@@ -52,10 +75,17 @@ export const hasPassword = async () => !!(await metaGet('auth'));
 export const isReadonly = async () => !!(await metaGet('readonly'));
 export let readonly = false;
 export async function setReadonly(v: boolean) { readonly = v; await metaSet('readonly', v); notify(); }
+// Demande au téléphone de ne jamais effacer ces données pour faire de la place. Redemandé à chaque ouverture : un refus au début peut devenir un accord.
+export let persistant: boolean | null = null;
+export async function demanderPersistance() {
+  try { const s: any = navigator.storage; persistant = s?.persisted ? (await s.persisted()) || !!(await s.persist()) : null; } catch { persistant = null; }
+  notify(); return persistant;
+}
 export async function createPassword(pw: string) {
+  if (await hasPassword()) throw new Error('Des données existent déjà sur cet appareil. Ferme l’application et rouvre-la pour entrer ton mot de passe.');
   const salt = rand(16); const k = await kek(pw, salt); const dk = await newDataKey();
   await metaSet('auth', { salt, iter: ITER, w: await wrap(dk, k) }); await metaSet('schema', SCHEMA);
-  key = dk; try { await (navigator.storage as any)?.persist?.(); } catch { /* */ }
+  key = dk;
   await loadAll();
 }
 export async function unlock(pw: string) {
@@ -69,14 +99,16 @@ export async function changePassword(oldPw: string, pw: string) {
   const salt = rand(16); await metaSet('auth', { salt, iter: ITER, w: await wrap(key!, await kek(pw, salt)) });
 }
 export const lock = () => { key = null; for (const c in data) delete data[c]; };
+export let illisibles = 0; // fiches abîmées, ignorées au chargement
 async function loadAll() {
   readonly = !!(await metaGet('readonly'));
   tomb = (await metaGet('tomb')) || {};
-  for (const c in data) delete data[c];
+  const lu: typeof data = {}; let ko = 0;
   for (const [k, v] of await allEntries('recs')) {
     const i = k.indexOf('/'); const c = k.slice(0, i); const id = k.slice(i + 1);
-    (data[c] ||= {})[id] = await decJSON(key!, v as Enc);
+    try { (lu[c] ||= {})[id] = await decJSON(key!, v as Enc); } catch { ko++; } // laissée en place, jamais effacée
   }
+  illisibles = ko; for (const c in data) delete data[c]; Object.assign(data, lu);
   notify();
 }
 export const uid = () => crypto.randomUUID ? crypto.randomUUID() : Array.from(rand(16), b => b.toString(16).padStart(2, '0')).join('');
@@ -85,14 +117,14 @@ export const get = <T = any>(c: string, id?: string): T | undefined => id ? (dat
 export async function put(c: string, o: any): Promise<any> {
   if (readonly && c !== 'notifState') throw new Error('Appareil en lecture seule');
   const now = new Date().toISOString(); const rec: any = { ...o, id: o.id || uid(), updated: now }; rec.created ||= now;
-  (data[c] ||= {})[rec.id] = rec; notify();
-  const e = await encJSON(key!, rec); await tx('recs', 'readwrite', s => { s.put(e, `${c}/${rec.id}`); });
+  const e = await encJSON(key!, rec); await ecrire(tx('recs', 'readwrite', s => { s.put(e, `${c}/${rec.id}`); }));
+  (data[c] ||= {})[rec.id] = rec; notify(); // à l'écran seulement une fois écrit
   changed(); return rec;
 }
 // Enregistrement tel quel (horodatage conservé) : valeurs par défaut et synchronisation
 export async function putRaw(c: string, rec: any, silent = true) {
+  const e = await encJSON(key!, rec); await ecrire(tx('recs', 'readwrite', s => { s.put(e, `${c}/${rec.id}`); }));
   (data[c] ||= {})[rec.id] = rec; notify();
-  const e = await encJSON(key!, rec); await tx('recs', 'readwrite', s => { s.put(e, `${c}/${rec.id}`); });
   if (!silent) changed();
 }
 export async function del(c: string, id: string) {
@@ -104,7 +136,7 @@ export async function setTomb(t: Record<string, string>) { tomb = t; await metaS
 // Fichiers (photos, PDF, signatures)
 const urlCache: Record<string, string> = {};
 export async function putBlob(b: Blob, id = uid()) {
-  const e = await encBytes(key!, await b.arrayBuffer()); await tx('blobs', 'readwrite', s => { s.put({ ...e, type: b.type }, id); });
+  const e = await encBytes(key!, await b.arrayBuffer()); await ecrire(tx('blobs', 'readwrite', s => { s.put({ ...e, type: b.type }, id); }));
   urlCache[id] = URL.createObjectURL(b); changed(); return id;
 }
 export const blobIds = async () => (await allEntries('blobs')).map(([k]) => k);
@@ -134,14 +166,58 @@ export async function dumpAll() {
   for (const [id, v] of await allEntries('blobs')) blobs[id] = { type: v.type, bytes: await decBytes(key!, v) };
   return { schema: SCHEMA, data: JSON.parse(JSON.stringify(data)), blobs };
 }
-export async function replaceAll(d: { data: Record<string, Record<string, any>>; blobs: Record<string, { type: string; bytes: Uint8Array }> }) {
-  await tx('recs', 'readwrite', s => { s.clear(); }); await tx('blobs', 'readwrite', s => { s.clear(); });
-  const now = new Date().toISOString(); // ce qui n'est pas dans la sauvegarde est supprimé aussi sur les autres appareils
-  for (const c in data) for (const id in data[c]) if (!d.data[c]?.[id]) tomb[`${c}/${id}`] = now;
-  await metaSet('tomb', tomb);
+type Etat = { data: Record<string, Record<string, any>>; blobs?: Record<string, { type: string; bytes: Uint8Array }> };
+const FICHES = ['animaux', 'maitres', 'resas', 'decomptes', 'paiements', 'depenses', 'journal'];
+export const nbFiches = (d: Etat['data']) => FICHES.reduce((n, c) => n + Object.keys(d?.[c] || {}).length, 0);
+// Remplace toutes les fiches d'un coup : chiffrement d'abord, puis une seule transaction. Une coupure laisse les données d'avant intactes.
+// Sans « blobs » (copie automatique), les photos présentes sont gardées.
+export async function replaceAll(d: Etat) {
+  if (!nbFiches(d.data) && nbFiches(data)) throw new Error('Cette sauvegarde est vide : tes données actuelles sont gardées.');
+  const now = new Date().toISOString(); const t = { ...tomb };
+  for (const c in data) for (const id in data[c]) if (!d.data[c]?.[id]) t[`${c}/${id}`] = now; // supprimé aussi sur les autres appareils
+  const recs: [string, Enc][] = [], blobs: [string, any][] = [];
+  // Horodatées maintenant : la restauration l'emporte sur les autres appareils et sur d'anciennes suppressions
+  for (const c in d.data) for (const id in d.data[c]) { recs.push([`${c}/${id}`, await encJSON(key!, { ...d.data[c][id], updated: now })]); delete t[`${c}/${id}`]; }
+  for (const id in d.blobs || {}) { blobs.push([id, { ...await encBytes(key!, d.blobs![id].bytes), type: d.blobs![id].type }]); delete t['_blob/' + id]; }
+  await ecrire(multi(['recs', 'blobs', 'meta'], 'readwrite', x => {
+    const r = x.objectStore('recs'), b = x.objectStore('blobs'); r.clear(); if (d.blobs) b.clear();
+    for (const [k, v] of recs) r.put(v, k); for (const [k, v] of blobs) b.put(v, k); x.objectStore('meta').put(t, 'tomb');
+  }));
   for (const id in urlCache) delete urlCache[id];
-  for (const c in d.data) for (const id in d.data[c]) { const e = await encJSON(key!, d.data[c][id]); await tx('recs', 'readwrite', s => { s.put(e, `${c}/${id}`); }); }
-  for (const id in d.blobs) { const e = await encBytes(key!, d.blobs[id].bytes); await tx('blobs', 'readwrite', s => { s.put({ ...e, type: d.blobs[id].type }, id); }); }
   await loadAll(); changed();
+}
+// Ajoute une sauvegarde aux données actuelles sans rien enlever : pour chaque fiche, la version la plus récente gagne
+export async function completer(d: Etat) {
+  const m = merge({ recs: data, tomb }, { recs: d.data, tomb: {} }); const { put: aMettre } = diff({ recs: data, tomb }, m);
+  const recs: [string, Enc][] = [], blobs: [string, any][] = []; const la = new Set(await blobIds());
+  for (const [c, r] of aMettre) recs.push([`${c}/${r.id}`, await encJSON(key!, r)]);
+  for (const id in d.blobs || {}) if (!la.has(id) && !tomb['_blob/' + id]) blobs.push([id, { ...await encBytes(key!, d.blobs![id].bytes), type: d.blobs![id].type }]);
+  await ecrire(multi(['recs', 'blobs'], 'readwrite', x => { for (const [k, v] of recs) x.objectStore('recs').put(v, k); for (const [k, v] of blobs) x.objectStore('blobs').put(v, k); }));
+  await loadAll(); changed(); return recs.length;
+}
+// --- Copies automatiques (une par jour, 7 gardées) : base séparée, chiffrées par la même clé, sans les photos ---
+const COPIES = 7;
+async function baseCopies(): Promise<IDBDatabase> {
+  const f = await factory();
+  return new Promise((ok, ko) => { const r = f.open('gardienne-copies', 1); r.onupgradeneeded = () => { r.result.createObjectStore('copies'); }; r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+}
+async function surCopies<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest | void): Promise<T> {
+  const d = await baseCopies();
+  try { return await new Promise((ok, ko) => { const t = d.transaction('copies', mode); const r = fn(t.objectStore('copies')) as any; t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => ko(t.error); }); } finally { d.close(); }
+}
+export type Copie = { id: string; date: string; motif: string; n: { animaux: number; maitres: number; resas: number }; e: Enc };
+export const copies = async () => (await surCopies<Copie[]>('readonly', s => s.getAll())).sort((a, b) => b.date.localeCompare(a.date));
+export async function copier(motif = 'auto') {
+  if (!key || !nbFiches(data)) return; // jamais de copie vide à la place d'une bonne
+  const l = await copies(); const date = new Date().toISOString(); if (motif === 'auto' && l.some(c => c.motif === 'auto' && c.date.slice(0, 10) === date.slice(0, 10))) return;
+  const n = (c: string) => Object.keys(data[c] || {}).length; const id = uid();
+  const c: Copie = { id, date, motif, n: { animaux: n('animaux'), maitres: n('maitres'), resas: n('resas') }, e: await encJSON(key, data) };
+  const trop = l.filter(x => x.motif === motif).slice(COPIES - 1).map(x => x.id);
+  await surCopies('readwrite', s => { s.put(c, id); for (const x of trop) s.delete(x); });
+}
+export async function restaurerCopie(id: string) {
+  const c = (await copies()).find(x => x.id === id); if (!c) throw new Error('Copie introuvable.');
+  let d: any; try { d = await decJSON(key!, c.e); } catch { throw new Error('Cette copie ne peut pas être lue.'); }
+  await copier('avant'); await replaceAll({ data: d });
 }
 export const unlocked = () => !!key;

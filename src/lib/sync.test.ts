@@ -50,4 +50,11 @@ describe('synchronisation entre deux appareils', () => {
     expect(tab.db.get('animaux', mia.id)).toBeUndefined(); expect(await tab.db.getBlobBytes(photo)).toBeNull();
     expect([...drive.values()].some(f => f.name.includes(photo))).toBe(false);
   }, 60000);
+  it('téléphone vidé puis reconnecté : Google Drive n’est pas écrasé et tout revient', async () => {
+    drive.clear(); const a = await appareil(); await a.db.createPassword('motdepasse1'); await a.store.ensureDefaults();
+    const rex = await a.db.put('animaux', { nom: 'Rex' }); await a.sync.connecter('synchro123');
+    const b = await appareil(); await b.db.createPassword('nouveau-mdp'); await b.store.ensureDefaults(); await b.sync.connecter('synchro123');
+    expect(b.db.get('animaux', rex.id).nom).toBe('Rex');
+    await a.sync.synchroniser({ force: true }); expect(a.db.get('animaux', rex.id).nom).toBe('Rex');
+  }, 60000);
 });
