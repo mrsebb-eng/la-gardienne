@@ -19,6 +19,7 @@ import { Stats } from './screens/Stats';
 import { Videos, VideoDetail, Instagram } from './screens/Videos';
 import { Plus, Themes, Rappels, Parametres, Types, Sauvegarde, Synchro, SyncBandeau } from './screens/Reglages';
 import { demarrer as demarrerSync } from './lib/sync';
+import { copier as copierDossier } from './lib/dossier';
 import { preload as preloadGoogle } from './lib/google';
 
 const NAV: [string, string, string, string[]][] = [
@@ -96,7 +97,7 @@ function Panne() {
 export default function App() {
   const [boot, setBoot] = useState<'loading' | 'new' | 'locked' | 'panne'>('loading'); const [splash, setSplash] = useState(true); const [open, setOpen] = useState(false);
   useEffect(() => { preloadGoogle(); Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(() => setBoot('panne')) /* jamais « nouvelle appli » si la lecture échoue */; }, []);
-  const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); db.demanderPersistance(); const copie = () => { if (document.visibilityState === 'visible') db.copier().catch(e => console.error('copie automatique', e)); }; copie(); document.addEventListener('visibilitychange', copie); if (location.hash.length < 3) location.hash = '#/accueil'; };
+  const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); db.demanderPersistance(); const copie = () => { if (document.visibilityState === 'visible') db.copier().catch(e => console.error('copie automatique', e)).then(copierDossier); }; copie(); document.addEventListener('visibilitychange', copie); if (location.hash.length < 3) location.hash = '#/accueil'; };
   return <UIProvider>
     {splash && <Splash ready={boot !== 'loading'} onDone={() => setSplash(false)} />}
     {boot !== 'loading' && (open ? <><Routes /><Reminders /></> : boot === 'panne' ? <Panne /> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}

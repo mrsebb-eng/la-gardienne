@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import * as sync from '../lib/sync';
 import * as gg from '../lib/google';
+import * as dossier from '../lib/dossier';
 import { Top, Ic, go, T, Sel, Toggle, Seg, useUI, Empty, Sheet, Badge } from '../ui/kit';
 import { all, get, put, del, changePassword, setReadonly, readonly, copies, lireCopie, restaurer, diagnostic, persistant, type Copie } from '../lib/db';
 import { settings, saveSettings, types, typeOf, animaux, DEFAULT_RULES } from '../lib/store';
@@ -21,7 +22,7 @@ const M: [string, string, string, string][] = [
 export function Plus() {
   return <><Top title="Plus" />
     <div className="pad stack page" style={{ maxWidth: 760 }}><div className="list">{M.map(([k, i, l, s]) => <button key={k} className="item" onClick={() => go(k)}><span className="ava" style={{ '--c': 'var(--we)', width: 42, height: 42, color: 'var(--vert)', boxShadow: 'none' } as any}><Ic n={i} /></span><div className="b"><b>{l}</b><small>{s}</small></div><Ic n="right" s={18} /></button>)}</div>
-      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.14.0 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
+      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.15.0 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
 }
 const EVTS: [string, string][] = [['arrivee', 'Arrivée'], ['depart', 'Départ'], ['creneau', 'Début de promenade, déplacement ou rencontre'], ['acompte', 'Échéance d’acompte'], ['vaccin', 'Vaccin / vermifuge'], ['medicament', 'Médicament']];
 function RuleEditor({ r, onClose }: { r: any; onClose: () => void }) {
@@ -95,6 +96,8 @@ export function Types() {
 export function Sauvegarde() {
   const { toast, confirm } = useUI(); const s = settings(); const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [busy, setBusy] = useState(''); const [imp, setImp] = useState<{ f: File; pw: string } | null>(null); const [rempl, setRempl] = useState(false); const [cop, setCop] = useState<Copie[]>([]);
   const lireCopies = () => copies().then(setCop).catch(() => { }); useEffect(() => { lireCopies(); }, []);
+  const dos = useSyncExternalStore(dossier.subscribe, dossier.getEtat); const sy = useSync(); useEffect(() => { dossier.copier(); }, []);
+  const faire = async (txt: string, f: () => Promise<any>) => { setBusy(txt); try { await f(); } catch (e: any) { if (e?.name !== 'AbortError') toast(e.message); } setBusy(''); };
   const [diag, setDiag] = useState(''); const [anc, setAnc] = useState<sync.Ancienne[] | null>(null);
   const reprendre = async (lire: () => Promise<any>, tout: boolean) => {
     setBusy('Lecture de la copie…'); try { const d = await lire(); const k = (c: string) => Object.keys(d[c] || {}).length; const quoi = `${k('animaux')} animaux, ${k('maitres')} maîtres, ${k('resas')} réservations`;
@@ -108,16 +111,25 @@ export function Sauvegarde() {
       if (!(await share({ title: f.name, files: [f] }))) download(f, f.name); if (partageAnnule) { toast('Partage annulé : aucune sauvegarde enregistrée'); setBusy(''); return; } await saveSettings({ derniereSauvegarde: new Date().toISOString() }); toast('Sauvegarde prête'); setPw(''); setPw2(''); } catch (e: any) { toast(e.message); } setBusy(''); };
   async function choose() { const [f] = await pick('.gardienne,application/octet-stream,*/*'); if (f) setImp({ f, pw: '' }); }
   const doImport = async () => { if (!imp) return; setBusy('Lecture du fichier…'); try { const j = await readBackup(imp.f, imp.pw); const r = resume(j);
-      if (await confirm({ title: rempl ? 'Remplacer toutes les données ?' : 'Ajouter cette sauvegarde à tes données ?', text: `Sauvegarde du ${new Date(r.date).toLocaleString('fr-BE')} : ${r.animaux} animaux, ${r.maitres} maîtres, ${r.resas} réservations, ${r.photos} photos. ${rempl ? 'Tout ce qui n’est pas dans ce fichier sera supprimé, aussi sur tes autres appareils synchronisés.' : 'Rien n’est supprimé : pour chaque fiche, la version la plus récente est gardée.'}`, ok: rempl ? 'Tout remplacer' : 'Ajouter', danger: rempl })) {
+      if (await confirm({ title: rempl ? 'Remplacer toutes les données ?' : 'Ajouter cette sauvegarde à tes données ?', text: `Sauvegarde du ${new Date(r.date).toLocaleString('fr-BE')} : ${r.animaux} animaux, ${r.maitres} maîtres, ${r.resas} réservations, ${r.photos ? r.photos + ' photos' : 'sans les photos'}. ${rempl ? 'Tout ce qui n’est pas dans ce fichier sera supprimé, aussi sur tes autres appareils synchronisés.' : 'Rien n’est supprimé : pour chaque fiche, la version la plus récente est gardée.'}`, ok: rempl ? 'Tout remplacer' : 'Ajouter', danger: rempl })) {
         setBusy('Import en cours…'); await setReadonly(false); await importBackup(j, rempl); toast('Import terminé'); setImp(null); go('accueil'); } } catch (e: any) { toast(e.message); } setBusy(''); };
   return <><Top backTo title="Sauvegarde, export et import" />
     <div className="pad stack page" style={{ maxWidth: 680 }}>
       <div className="card row sb"><div><b>Dernière sauvegarde</b><div className="small muted">{s.derniereSauvegarde ? new Date(s.derniereSauvegarde).toLocaleString('fr-BE', { dateStyle: 'long', timeStyle: 'short' }) : 'Jamais'}</div></div><Badge k={s.derniereSauvegarde ? 'ok' : 'err'}>{s.derniereSauvegarde ? 'OK' : 'À faire'}</Badge></div>
+      <div className="card"><h3><Ic n="archive" s={20} />Dossier « {dossier.NOM} »</h3>
+        <p className="small muted" style={{ marginTop: 0 }}>Une sauvegarde datée par jour, les 3 dernières gardées, sans les photos. Cherche « Sauvegardes La Gardienne » dans ton téléphone ou dans Google Drive pour la retrouver.</p>
+        <div className="sec">Sur ce téléphone</div>
+        {dos.statut === 'ok' ? (dos.fichiers.length ? <div className="list">{dos.fichiers.map(n => <div key={n} className="item"><div className="b"><b style={{ fontWeight: 600 }}>Sauvegarde du {fr(n.match(/\d{4}-\d\d-\d\d/)![0])}</b><small>Mot de passe de l’application</small></div><button className="btn sm" disabled={!!busy || readonly} onClick={() => faire('Ouverture…', async () => { setImp({ f: await dossier.ouvrir(n), pw: '' }); setTimeout(() => document.getElementById('import')?.scrollIntoView({ behavior: 'smooth' }), 50); })}>Remettre</button></div>)}</div> : <p className="small muted">Dossier prêt. La première sauvegarde se fera dès qu’il y aura des fiches.</p>)
+          : dos.statut === 'aucun' ? (dossier.possible() ? <button className="btn block" disabled={!!busy} onClick={() => faire('Création du dossier…', dossier.choisir)}>Créer le dossier sur ce téléphone</button> : <p className="small muted">Ce navigateur ne permet pas de créer un dossier sur le téléphone. Utilise Google Drive ci-dessous.</p>)
+          : <><div className="warn small">{dos.statut === 'permission' ? 'Android demande de redonner l’accès au dossier.' : 'Le dossier est introuvable ou inaccessible.'}</div><div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={() => faire('Accès au dossier…', dossier.autoriser)}>Redonner l’accès</button><button className="btn sm ghost" onClick={() => faire('Création du dossier…', dossier.choisir)}>Choisir un autre endroit</button></div></>}
+        <div className="sec">Dans Google Drive</div>
+        {sy.statut === 'off' ? <button className="btn ghost block" onClick={() => go('sync')}>Activer la synchronisation</button> : sy.dossier ? <a className="btn ghost block" href={`https://drive.google.com/drive/folders/${sy.dossier}`} target="_blank" rel="noopener"><Ic n="cloud" s={18} />Ouvrir le dossier</a> : <button className="btn ghost block" disabled={!!busy} onClick={() => faire('Connexion à Google…', sync.autoriserDossier)}><Ic n="cloud" s={18} />Créer ou retrouver le dossier dans Google Drive</button>}
+        <p className="tiny muted" style={{ marginBottom: 0 }}>Pour remettre un fichier de Google Drive : « Choisir le fichier » ci-dessous, puis Drive. Il s’ouvre avec le mot de passe de synchronisation.</p></div>
       <div className="card"><h3><Ic n="upload" s={20} />Exporter une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Un seul fichier contient tout (fiches, photos, réservations, décomptes, comptabilité), chiffré avec le mot de passe que tu choisis ici. Enregistre-le où tu veux : Google Drive, e-mail à toi-même, clé USB…</p>
         <T label="Mot de passe du fichier" type="password" value={pw} onChange={setPw} autoComplete="new-password" /><T label="Confirme" type="password" value={pw2} onChange={setPw2} autoComplete="new-password" />
         <div className="warn small" style={{ marginBottom: 10 }}>Sans ce mot de passe, le fichier ne pourra pas être ouvert.</div>
         <button className="btn block" disabled={!!busy} onClick={exp}><Ic n="download" s={18} />Exporter et partager</button></div>
-      <div className="card"><h3><Ic n="restore" s={20} />Importer une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Pour passer à un autre appareil ou mettre la tablette à jour. L’import complète tes données sans rien supprimer, sauf si tu choisis de tout remplacer.</p>
+      <div className="card" id="import"><h3><Ic n="restore" s={20} />Importer une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Pour passer à un autre appareil ou mettre la tablette à jour. L’import complète tes données sans rien supprimer, sauf si tu choisis de tout remplacer.</p>
         {!imp ? <button className="btn ghost block" disabled={!!busy || readonly} onClick={choose}><Ic n="upload" s={18} />Choisir le fichier</button> : <>
           <div className="small"><b>{imp.f.name}</b> ({Math.round(imp.f.size / 1024)} Ko)</div><T label="Mot de passe du fichier" type="password" value={imp.pw} onChange={(v: string) => setImp({ ...imp, pw: v })} />
           <Toggle label="Tout remplacer" sub="Supprime ce qui n’est pas dans le fichier" value={rempl} onChange={setRempl} />

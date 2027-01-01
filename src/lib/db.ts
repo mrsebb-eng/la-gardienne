@@ -158,6 +158,9 @@ export async function setSync(p: { email?: string; raw?: Uint8Array; remoteVersi
   const cur = (await metaGet('sync')) || {}; const { raw, ...rest } = p;
   await metaSet('sync', { ...cur, ...rest, ...(raw ? { k: await encBytes(key!, raw) } : {}) });
 }
+// Dossier visible du téléphone, et de quoi fabriquer un fichier lisible avec le mot de passe de l'appli
+export const getDossier = () => metaGet('dossier'); export const setDossier = (d: any) => metaSet('dossier', d);
+export async function pourFichier() { if (!key) throw new Error('Application verrouillée.'); return { cle: key, auth: await metaGet('auth') }; }
 export const syncConfigured = async () => !!(await metaGet('sync'));
 // Sauvegarde : tout en clair (déchiffré) pour réchiffrage par le mot de passe d'export
 export async function dumpAll() {

@@ -3,11 +3,12 @@
 // Tout est chiffré avant l'envoi : une « clé de synchro » AES-GCM, elle-même protégée par le mot de passe de synchro.
 import * as db from './db';
 import * as g from './google';
+import { NOM, NB, nomFichier, estFichier } from './dossier';
 import { merge, diff, same, type Snap } from './merge';
 import { kek, rand, encBytes, decBytes, b64, unb64, enc, dec, gzip, gunzip, ITER } from './crypto';
 
 const MAIN = 'gardienne-donnees.json', PHOTO = 'gardienne-fichier-', COPIE = 'gardienne-copie-', NB_COPIES = 3;
-export type Etat = { statut: 'off' | 'ok' | 'encours' | 'auth' | 'erreur' | 'horsligne'; email?: string; derniere?: string; message?: string; attente?: boolean; progres?: string; suppressions?: { n: number; sur: number } };
+export type Etat = { statut: 'off' | 'ok' | 'encours' | 'auth' | 'erreur' | 'horsligne'; email?: string; derniere?: string; message?: string; attente?: boolean; progres?: string; suppressions?: { n: number; sur: number }; dossier?: string };
 let etat: Etat = { statut: 'off' };
 const subs = new Set<() => void>();
 export const getEtat = () => etat;
@@ -110,7 +111,7 @@ async function passe({ force = false, interactif = false, accepter = false, onSt
       const body = await sealMain(k, head, m);
       version = (await g.update(cible.id, body)).version;
     }
-    try { await copieDuJour(k, head, m, files); } catch (e) { if (e instanceof g.NeedAuth) throw e; console.error('copie Google Drive', e); }
+    try { await copieDuJour(k, head, m, files); await copieVisible(k, head, m); } catch (e) { if (e instanceof g.NeedAuth) throw e; console.error('copie Google Drive', e); }
     const now = new Date().toISOString();
     const reste = gen !== gen0; // modifié pendant la synchro : on repasse
     await db.setSync({ remoteVersion: version, last: now, dirty: reste }); if (reste) encore = true;
@@ -131,6 +132,15 @@ async function copieDuJour(k: CryptoKey, head: any, m: Snap, files: g.DFile[]) {
   await g.create(nom, await sealMain(k, head, m), { animaux: n('animaux'), maitres: n('maitres'), resas: n('resas') });
   for (const f of l.slice(NB_COPIES - 1)) await g.remove(f.id);
 }
+// Même copie dans le dossier visible de Google Drive (si elle a accepté l'autorisation)
+async function copieVisible(k: CryptoKey, head: any, m: Snap) {
+  if (!g.dossierPermis()) return set({ dossier: undefined });
+  const id = await g.dossier(NOM); set({ dossier: id }); if (!db.nbFiches(m.recs) || db.chute) return;
+  const l = (await g.dansDossier(id)).filter(f => estFichier(f.name)).sort((a, b) => b.name.localeCompare(a.name)); const nom = nomFichier();
+  if (l.some(f => f.name === nom)) return;
+  await g.create(nom, await sealMain(k, head, m), undefined, id); for (const f of l.slice(NB - 1)) await g.remove(f.id);
+}
+export async function autoriserDossier() { const c = await db.getSync(); await g.signIn(c?.email, true); await synchroniser({ force: true }); if (!g.dossierPermis()) throw new Error('Autorisation non cochée : le dossier n’a pas été créé.'); }
 // Refuser les suppressions demandées : les fiches gardées ici sont renvoyées partout
 export async function garderMesFiches() { for (const c in db.data) for (const r of Object.values<any>(db.data[c])) await db.put(c, r); set({ suppressions: undefined }); await synchroniser({ force: true, interactif: true }); }
 export type Ancienne = { id: string; rev?: string; date: string; n?: any; taille?: number };

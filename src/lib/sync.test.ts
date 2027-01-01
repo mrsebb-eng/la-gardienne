@@ -5,7 +5,7 @@ Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurabl
 const drive = new Map<string, { id: string; name: string; version: string; body: Uint8Array; appProperties?: any }>(); let n = 0;
 const bytes = (b: any) => typeof b === 'string' ? new TextEncoder().encode(b) : new Uint8Array(b);
 const fakeGoogle = () => ({
-  NeedAuth: class extends Error {}, hasToken: () => true, signIn: async () => 'tok', signOut: async () => {}, forgetToken: () => {}, marquer: () => {}, preload: () => {},
+  NeedAuth: class extends Error {}, hasToken: () => true, signIn: async () => 'tok', signOut: async () => {}, forgetToken: () => {}, dossierPermis: () => false, marquer: () => {}, preload: () => {},
   about: async () => ({ email: 'cliente@gmail.com', nom: 'Cliente' }),
   list: async () => [...drive.values()].map(({ body, ...f }) => f),
   download: async (id: string) => drive.get(id)!.body,

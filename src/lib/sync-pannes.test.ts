@@ -1,15 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
 Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurable: true });
-const drive = new Map<string, any>(); let hist: any[] = []; let n = 0, appels = 0, coupe = Infinity, expire = Infinity, apres: any = null;
+const drive = new Map<string, any>(); let hist: any[] = [], permis = false; const visible = new Map<string, any>(); let n = 0, appels = 0, coupe = Infinity, expire = Infinity, apres: any = null;
 const bytes = (b: any) => typeof b === 'string' ? new TextEncoder().encode(b) : new Uint8Array(b);
 class NeedAuth extends Error {}
 const pas = () => { appels++; if (appels >= expire) throw new NeedAuth('expiré'); if (appels >= coupe) throw new Error('réseau coupé'); };
-const g = () => ({ NeedAuth, hasToken: () => appels < expire, signIn: async () => 'tok', signOut: async () => {}, forgetToken: () => {}, versions: async (id: string) => hist.map(({ body, ...v }) => v), downloadVersion: async (_: string, r: string) => hist.find(v => v.id === r)!.body, marquer: () => {}, preload: () => {},
+const g = () => ({ NeedAuth, hasToken: () => appels < expire, signIn: async () => 'tok', signOut: async () => {}, forgetToken: () => {}, dossierPermis: () => permis, dossier: async () => 'D', dansDossier: async () => [...visible.values()], versions: async (id: string) => hist.map(({ body, ...v }) => v), downloadVersion: async (_: string, r: string) => hist.find(v => v.id === r)!.body, marquer: () => {}, preload: () => {},
   about: async () => { pas(); return { email: 'c@x', nom: 'C' }; }, list: async () => { pas(); return [...drive.values()].map(({ body, ...f }) => f); },
   download: async (id: string) => { pas(); const b = drive.get(id)!.body; if (apres) { const f = apres; apres = null; await f(); } return b; },
-  create: async (name: string, body: any, p?: any) => { pas(); const id = 'f' + ++n; const f = { id, name, version: '1', body: bytes(body), appProperties: p }; drive.set(id, f); return f; },
-  update: async (id: string, body: any) => { pas(); const f = drive.get(id)!; f.body = bytes(body); hist.push({ id: 'r' + hist.length, modifiedTime: new Date().toISOString(), size: String(f.body.length), body: f.body }); f.version = String(+f.version + 1); return f; }, remove: async (id: string) => { drive.delete(id); } });
+  create: async (name: string, body: any, p?: any, parent?: string) => { pas(); if (parent) { const f = { id: 'v' + ++n, name, body: bytes(body) }; visible.set(f.id, f); return f; } const id = 'f' + ++n; const f = { id, name, version: '1', body: bytes(body), appProperties: p }; drive.set(id, f); return f; },
+  update: async (id: string, body: any) => { pas(); const f = drive.get(id)!; f.body = bytes(body); hist.push({ id: 'r' + hist.length, modifiedTime: new Date().toISOString(), size: String(f.body.length), body: f.body }); f.version = String(+f.version + 1); return f; }, remove: async (id: string) => { drive.delete(id); visible.delete(id); } });
 async function app(usine = new IDBFactory()) { vi.resetModules(); vi.doMock('./google', g); (globalThis as any).indexedDB = usine; const db = await import('./db'); const sync = await import('./sync'); const store = await import('./store'); return { db, sync, store, usine }; }
 const raz = () => { appels = 0; coupe = expire = Infinity; };
 describe('synchro : pannes et suppressions', () => {
@@ -63,5 +63,12 @@ describe('synchro : pannes et suppressions', () => {
     const f = await bk.exportBackup('fichier1'); await a.store.effacerAnimal('rex'); await a.sync.synchroniser({ force: true });
     await bk.importBackup(await bk.readBackup(f, 'fichier1')); await a.sync.synchroniser({ force: true });
     const r = a.db.get('animaux', 'rex'); expect(r.nom).toBe('Rex'); expect((await a.db.getBlobBytes(r.photo))!.bytes).toEqual(new Uint8Array([7]));
+  }, 60000);
+  it('dossier visible Google Drive : 3 fichiers datés, relus avec le mot de passe de synchro', async () => {
+    drive.clear(); raz(); permis = true; const a = await app(); await a.db.createPassword('motdepasse1'); await a.db.put('animaux', { id: 'rex', nom: 'Rex' }); vi.useFakeTimers({ toFake: ['Date'] });
+    try { for (let j = 1; j <= 4; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); if (j === 1) await a.sync.connecter('synchro123'); else await a.sync.synchroniser({ force: true }); } } finally { vi.useRealTimers(); permis = false; }
+    expect([...visible.values()].map(f => f.name)).toEqual([2, 3, 4].map(j => `Sauvegarde La Gardienne 2027-01-0${j}.gardienne`));
+    const f = new Blob([[...visible.values()][0].body]); const bk = await import('./backup'); await expect(bk.readBackup(f, 'faux-mdp')).rejects.toThrow(/synchronisation/);
+    expect((await bk.readBackup(f, 'synchro123')).data.animaux.rex.nom).toBe('Rex');
   }, 60000);
 });

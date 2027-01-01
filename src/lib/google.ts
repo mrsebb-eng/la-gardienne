@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Connexion Google (Google Identity Services, jeton d'accès) et appels à l'API Drive, espace caché appDataFolder.
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const FICHIERS = 'https://www.googleapis.com/auth/drive.file'; // seulement les fichiers créés par l'appli : dossier visible (facultatif)
 const LS_CLIENT = 'gardienne-google-client', LS_TOKEN = 'gardienne-google-token';
 const ID_CLIENT_DEFAUT = '722830059030-4r9gsetfko0a7hgp10uki1koqv7hhcm9.apps.googleusercontent.com';
 export const clientId = () => (localStorage.getItem(LS_CLIENT) || import.meta.env.VITE_GOOGLE_CLIENT_ID || ID_CLIENT_DEFAUT).trim();
@@ -19,9 +20,10 @@ function loadGIS() {
 export const preload = () => { if (clientId() && navigator.onLine && localStorage.getItem('gardienne-sync-on')) loadGIS().catch(() => {}); };
 export const marquer = (on: boolean) => on ? localStorage.setItem('gardienne-sync-on', '1') : localStorage.removeItem('gardienne-sync-on');
 
-type Tok = { t: string; exp: number };
+type Tok = { t: string; exp: number; fichiers?: boolean };
 let tok: Tok | null = (() => { try { return JSON.parse(localStorage.getItem(LS_TOKEN) || 'null'); } catch { return null; } })();
 export const hasToken = () => !!tok && tok.exp > Date.now() + 60e3;
+export const dossierPermis = () => !!tok?.fichiers;
 export const token = () => { if (!hasToken()) throw new NeedAuth(); return tok!.t; };
 export const forgetToken = () => { tok = null; localStorage.removeItem(LS_TOKEN); };
 
@@ -33,12 +35,12 @@ export async function signIn(hint?: string, consent = false): Promise<string> {
   await loadGIS();
   const g = (window as any).google.accounts.oauth2;
   if (!tc) tc = g.initTokenClient({
-    client_id: clientId(), scope: SCOPE,
+    client_id: clientId(), scope: SCOPE + ' ' + FICHIERS,
     callback: (r: any) => {
       const p = pending; pending = null; if (!p) return;
       if (r.error || !r.access_token) return p.ko(new Error(r.error === 'access_denied' ? 'Accès refusé dans la fenêtre Google.' : 'Connexion Google impossible (' + (r.error_description || r.error) + ').'));
       if (!g.hasGrantedAllScopes(r, SCOPE)) return p.ko(new Error("Coche l'autorisation Google Drive dans la fenêtre Google pour que la synchronisation fonctionne."));
-      tok = { t: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000 }; localStorage.setItem(LS_TOKEN, JSON.stringify(tok)); p.ok(tok.t);
+      tok = { t: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000, fichiers: !!g.hasGrantedAllScopes(r, FICHIERS) }; localStorage.setItem(LS_TOKEN, JSON.stringify(tok)); p.ok(tok.t);
     },
     error_callback: (e: any) => {
       const p = pending; pending = null; if (!p) return;
@@ -75,6 +77,13 @@ export async function list(): Promise<DFile[]> {
   return out;
 }
 export const about = async (): Promise<{ email: string; nom: string }> => { const j = await (await call(`${API}/about?fields=user(emailAddress,displayName)`)).json(); return { email: j.user?.emailAddress || '', nom: j.user?.displayName || '' }; };
+// Dossier visible dans « Mon Drive »
+const chercher = async (q: string): Promise<DFile[]> => (await (await call(`${API}/files?spaces=drive&pageSize=100&fields=${encodeURIComponent('files(id,name)')}&q=${encodeURIComponent(q + ' and trashed=false')}`)).json()).files || [];
+export async function dossier(nom: string): Promise<string> {
+  const type = 'application/vnd.google-apps.folder'; const [d] = await chercher(`mimeType='${type}' and name='${nom}'`); if (d) return d.id;
+  return (await (await call(`${API}/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nom, mimeType: type }) })).json()).id;
+}
+export const dansDossier = (id: string) => chercher(`'${id}' in parents`);
 // Anciennes versions d'un fichier, gardées environ 30 jours par Google Drive
 export async function versions(id: string): Promise<{ id: string; modifiedTime: string; size?: string }[]> {
   const out: any[] = []; let page = '';
@@ -86,9 +95,9 @@ export async function downloadVersion(id: string, rev: string) {
   try { return await lire(); } catch (e) { if (e instanceof NeedAuth) throw e; await call(u, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"keepForever":true}' }); return lire(); }
 }
 export const download = async (id: string) => new Uint8Array(await (await call(`${API}/files/${id}?alt=media`)).arrayBuffer());
-export async function create(name: string, body: Uint8Array | string, props?: Record<string, string>): Promise<DFile> {
+export async function create(name: string, body: Uint8Array | string, props?: Record<string, string>, parent = 'appDataFolder'): Promise<DFile> {
   const b = 'gardienne' + Math.random().toString(36).slice(2);
-  const meta = JSON.stringify({ name, parents: ['appDataFolder'], ...(props ? { appProperties: props } : {}) });
+  const meta = JSON.stringify({ name, parents: [parent], ...(props ? { appProperties: props } : {}) });
   const blob = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/octet-stream\r\n\r\n`, body, `\r\n--${b}--`]);
   return (await call(`${UP}/files?uploadType=multipart&fields=id,name,version`, { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: blob })).json();
 }

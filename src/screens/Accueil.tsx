@@ -3,6 +3,7 @@ import { Top, Ic, Ava, go, useUI, Badge } from '../ui/kit';
 import { mouvements, presents, animal, maitre, maitreDe, nomMaitre, impayes, settings, attentesDisponibles, inactifs, typeOf, resasDuJour, saveSettings } from '../lib/store';
 import { computeRappels, setEtat } from '../lib/notifs';
 import { getEtat, subscribe } from '../lib/sync';
+import * as dossier from '../lib/dossier';
 import { today, frLong, heure, diffDays, addDays } from '../lib/dates';
 import { all } from '../lib/db';
 import { eur } from '../lib/pricing';
@@ -23,7 +24,7 @@ export function Accueil() {
   const rap = computeRappels(d, d).filter(r => r.etat !== 'fait'); const imp = impayes(); const att = attentesDisponibles(); const ina = inactifs();
   const mois = d.slice(0, 7); const enc = all('paiements').filter(p => p.date?.startsWith(mois)).reduce((a, p) => a + +p.montant, 0);
   const sauve = s.derniereSauvegarde ? diffDays(s.derniereSauvegarde.slice(0, 10), d) : null; const creneaux = resasDuJour(d).filter(r => typeOf(r.typeId).mode === 'creneau');
-  const dueSave = sauve == null || sauve >= s.sauvegardeJours; const th = useTheme(); const sync = useSyncExternalStore(subscribe, getEtat);
+  const dueSave = sauve == null || sauve >= s.sauvegardeJours; const th = useTheme(); const sync = useSyncExternalStore(subscribe, getEtat); const dos = useSyncExternalStore(dossier.subscribe, dossier.getEtat);
   return <>
     <Top title={<span className="yt" style={{ fontSize: 24 }}>{th?.theme.msg || 'Bonjour !'}</span>} sub={frLong(d)} actions={<button className="ib" aria-label="Rappels" onClick={() => go('rappels')}><Ic n="bell" />{rap.length > 0 && <span className="cnt">{rap.length}</span>}</button>} />
     <ThemeStrip />
@@ -32,6 +33,7 @@ export function Accueil() {
       <div className="row"><button className="btn grow" onClick={() => go('resa/new?d=' + d)}><Ic n="plus" s={20} />Nouvelle réservation</button><button className="btn ghost" onClick={() => go('agenda')}><Ic n="cal" s={20} />Agenda</button></div>
       {sync.statut === 'off' && <button className="warn err" style={{ width: '100%', textAlign: 'left' }} onClick={() => go('sync')}><Ic n="cloud" />Tes données n’existent que sur cet appareil. Active la copie sur ton Google Drive pour ne rien perdre.</button>}
       {sync.statut !== 'off' && (!sync.derniere || Date.now() - Date.parse(sync.derniere) > 3 * 864e5) && <button className="warn err" style={{ width: '100%', textAlign: 'left' }} onClick={() => go('sync')}><Ic n="cloud" />Google Drive n’a pas été mis à jour depuis {sync.derniere ? `le ${new Date(sync.derniere).toLocaleDateString('fr-BE')}` : 'l’activation'}. Touche ici pour te reconnecter.</button>}
+      {(dos.statut === 'permission' || dos.statut === 'erreur') && <button className="warn" style={{ width: '100%', textAlign: 'left' }} onClick={() => go('sauvegarde')}><Ic n="alert" />Le dossier « {dossier.NOM} » n’est plus accessible. Touche ici pour le réactiver.</button>}
       {(sauve == null || sauve > 14) && <button className="warn err" style={{ width: '100%', textAlign: 'left' }} onClick={() => go('sauvegarde')}><Ic n="alert" />{sauve == null ? 'Aucune sauvegarde faite pour l’instant. Fais-en une maintenant.' : `Dernière sauvegarde il y a ${sauve} jours. Pense à sauvegarder.`}</button>}
       {sauve != null && sauve <= 14 && dueSave && <button className="warn" style={{ width: '100%', textAlign: 'left' }} onClick={() => go('sauvegarde')}><Ic n="cloud" />Rappel : c’est le moment de faire ta sauvegarde.</button>}
       <div className="card"><h3><Ic n="clock" s={20} />Arrivées et départs du jour</h3>
