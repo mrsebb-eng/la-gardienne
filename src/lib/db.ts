@@ -1,6 +1,5 @@
 // Base locale chiffrée : IndexedDB + AES-GCM. Tout est déchiffré en mémoire après le mot de passe.
 import { kek, newDataKey, wrap, unwrap, encJSON, decJSON, encBytes, decBytes, rand, ITER } from './crypto';
-import { merge, diff } from './merge';
 export const SCHEMA = 1;
 type Enc = { iv: Uint8Array; ct: Uint8Array };
 let idb: IDBDatabase | null = null;
@@ -171,14 +170,15 @@ const FICHES = ['animaux', 'maitres', 'resas', 'decomptes', 'paiements', 'depens
 export const nbFiches = (d: Etat['data']) => FICHES.reduce((n, c) => n + Object.keys(d?.[c] || {}).length, 0);
 // Remplace toutes les fiches d'un coup : chiffrement d'abord, puis une seule transaction. Une coupure laisse les données d'avant intactes.
 // Sans « blobs » (copie automatique), les photos présentes sont gardées.
-export async function replaceAll(d: Etat) {
+export async function replaceAll(d0: Etat) {
+  const d = renommerPhotos(d0);
   if (!nbFiches(d.data) && nbFiches(data)) throw new Error('Cette sauvegarde est vide : tes données actuelles sont gardées.');
   const now = new Date().toISOString(); const t = { ...tomb };
   for (const c in data) for (const id in data[c]) if (!d.data[c]?.[id]) t[`${c}/${id}`] = now; // supprimé aussi sur les autres appareils
   const recs: [string, Enc][] = [], blobs: [string, any][] = [];
   // Horodatées maintenant : la restauration l'emporte sur les autres appareils et sur d'anciennes suppressions
   for (const c in d.data) for (const id in d.data[c]) { recs.push([`${c}/${id}`, await encJSON(key!, { ...d.data[c][id], updated: now })]); delete t[`${c}/${id}`]; }
-  for (const id in d.blobs || {}) { blobs.push([id, { ...await encBytes(key!, d.blobs![id].bytes), type: d.blobs![id].type }]); delete t['_blob/' + id]; }
+  for (const id in d.blobs || {}) { blobs.push([id, { ...await encBytes(key!, d.blobs![id].bytes), type: d.blobs![id].type }]); }
   await ecrire(multi(['recs', 'blobs', 'meta'], 'readwrite', x => {
     const r = x.objectStore('recs'), b = x.objectStore('blobs'); r.clear(); if (d.blobs) b.clear();
     for (const [k, v] of recs) r.put(v, k); for (const [k, v] of blobs) b.put(v, k); x.objectStore('meta').put(t, 'tomb');
@@ -186,13 +186,22 @@ export async function replaceAll(d: Etat) {
   for (const id in urlCache) delete urlCache[id];
   await loadAll(); changed();
 }
-// Ajoute une sauvegarde aux données actuelles sans rien enlever : pour chaque fiche, la version la plus récente gagne
-export async function completer(d: Etat) {
-  const m = merge({ recs: data, tomb }, { recs: d.data, tomb: {} }); const { put: aMettre } = diff({ recs: data, tomb }, m);
-  const recs: [string, Enc][] = [], blobs: [string, any][] = []; const la = new Set(await blobIds());
-  for (const [c, r] of aMettre) recs.push([`${c}/${r.id}`, await encJSON(key!, r)]);
-  for (const id in d.blobs || {}) if (!la.has(id) && !tomb['_blob/' + id]) blobs.push([id, { ...await encBytes(key!, d.blobs![id].bytes), type: d.blobs![id].type }]);
-  await ecrire(multi(['recs', 'blobs'], 'readwrite', x => { for (const [k, v] of recs) x.objectStore('recs').put(v, k); for (const [k, v] of blobs) x.objectStore('blobs').put(v, k); }));
+// Une photo supprimée puis restaurée reçoit un nouvel identifiant : l'ancien reste marqué « supprimé » sur les autres appareils
+function renommerPhotos(d: Etat): Etat {
+  const morts = Object.keys(d.blobs || {}).filter(id => tomb['_blob/' + id]); if (!morts.length) return d;
+  let t = JSON.stringify(d.data); const blobs = { ...d.blobs! }; for (const id of morts) { const n = uid(); t = t.split(JSON.stringify(id)).join(JSON.stringify(n)); blobs[n] = blobs[id]; delete blobs[id]; }
+  return { data: JSON.parse(t), blobs };
+}
+// Ajoute une sauvegarde aux données actuelles sans rien enlever : les fiches absentes reviennent (même supprimées), sinon la version la plus récente gagne
+export async function completer(d0: Etat) {
+  const d = renommerPhotos(d0); const now = new Date().toISOString(), t = { ...tomb }; const recs: [string, Enc][] = [], blobs: [string, any][] = []; const la = new Set(await blobIds());
+  for (const c in d.data) for (const id in d.data[c]) {
+    const ici = data[c]?.[id], r = d.data[c][id]; const k = `${c}/${id}`;
+    if (!ici) { recs.push([k, await encJSON(key!, t[k] ? { ...r, updated: now } : r)]); delete t[k]; }
+    else if ((r.updated || '') > (ici.updated || '')) recs.push([k, await encJSON(key!, r)]);
+  }
+  for (const id in d.blobs || {}) if (!la.has(id)) blobs.push([id, { ...await encBytes(key!, d.blobs![id].bytes), type: d.blobs![id].type }]);
+  await ecrire(multi(['recs', 'blobs', 'meta'], 'readwrite', x => { for (const [k, v] of recs) x.objectStore('recs').put(v, k); for (const [k, v] of blobs) x.objectStore('blobs').put(v, k); x.objectStore('meta').put(t, 'tomb'); }));
   await loadAll(); changed(); return recs.length;
 }
 // --- Copies automatiques (une par jour, 3 gardées : celle du jour 4 remplace celle du jour 1) : base séparée, chiffrées par la même clé, sans les photos ---

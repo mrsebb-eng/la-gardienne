@@ -57,4 +57,11 @@ describe('synchro : pannes et suppressions', () => {
     expect(await a.db.restaurer(await a.sync.lireAncienne(v))).toBe(3); await a.sync.synchroniser({ force: true }); await b.sync.synchroniser({ force: true });
     expect([a.db.all('animaux').length, b.db.all('animaux').length]).toEqual([3, 3]);
   }, 60000);
+  it('import d’un fichier : une fiche supprimée et sa photo reviennent, et restent après synchro', async () => {
+    drive.clear(); hist = []; raz(); const a = await app(); await a.db.createPassword('motdepasse1'); const bk = await import('./backup');
+    const p = await a.db.putBlob(new Blob([new Uint8Array([7])], { type: 'image/jpeg' })); await a.db.put('animaux', { id: 'rex', nom: 'Rex', photo: p }); await a.sync.connecter('synchro123');
+    const f = await bk.exportBackup('fichier1'); await a.store.effacerAnimal('rex'); await a.sync.synchroniser({ force: true });
+    await bk.importBackup(await bk.readBackup(f, 'fichier1')); await a.sync.synchroniser({ force: true });
+    const r = a.db.get('animaux', 'rex'); expect(r.nom).toBe('Rex'); expect((await a.db.getBlobBytes(r.photo))!.bytes).toEqual(new Uint8Array([7]));
+  }, 60000);
 });
