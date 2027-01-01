@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Top, Ic, go, back, T, Sel, Toggle, Seg, Ava, Chip, useUI, Badge, Empty, Fab } from '../ui/kit';
-import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, animauxDe, types, typeOf, mouvements, presents, settings, saveResa, lignesResa, montantResa, STATUTS, recurrences, attentesDisponibles, impayes, autresContacts } from '../lib/store';
+import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, animauxDe, types, typeOf, mouvements, presents, settings, saveResa, resaAJour, prixPartages, lignesResa, montantResa, STATUTS, recurrences, attentesDisponibles, impayes, autresContacts } from '../lib/store';
 import { get, all, put, del, uid } from '../lib/db';
 import { today, addDays, range, fr, frLong, heure, frCourt } from '../lib/dates';
 import { eur, total, partLabel } from '../lib/pricing';
@@ -52,7 +52,7 @@ export function ResaForm({ id, q }: { id?: string; q: URLSearchParams }) {
     debut: w?.debut || d0, hDebut: w?.hDebut || '10:00', fin: w?.fin || addDays(d0, 1), hFin: w?.hFin || '18:00', statut: 'confirmee', acompte: { montant: null, limite: '', recu: false }, remarque: w?.note || '', notifs: [], montantManuel: null,
   });
   const [rec, setRec] = useState({ on: false, jusqua: addDays(d0, 56) }); const up = (p: any) => setR((x: any) => ({ ...x, ...p }));
-  const t = typeOf(r.typeId); const prev = useMemo(() => { const x = { ...r, prixFiges: ex?.prixFiges ? { ...ex.prixFiges } : null }; if (x.prixFiges) for (const a of x.animaux) if (!x.prixFiges[a]) delete x.prixFiges[a]; return x; }, [r]);
+  const t = typeOf(r.typeId); const prev = useMemo(() => { const x = { ...r, prixFiges: ex?.prixFiges ? { ...ex.prixFiges } : null }; if (x.prixFiges) for (const a of x.animaux) if (!x.prixFiges[a]) delete x.prixFiges[a]; return resaAJour(x); }, [r]);
   const calc = r.animaux.length ? total(r.animaux.flatMap((a: string) => lignesResa({ ...prev, fin: t.mode === 'jours' ? r.fin : r.debut }, a))) : 0;
   const save = async () => {
     if (!r.animaux.length) return toast('Choisis au moins un animal.');
@@ -75,7 +75,7 @@ export function ResaForm({ id, q }: { id?: string; q: URLSearchParams }) {
           {rec.on && <T label="Jusqu’au" type="date" value={rec.jusqua} onChange={(v: string) => setRec({ ...rec, jusqua: v })} />}</>}
       <div className="stack" style={{ margin: '12px 0' }}><Controles r={{ ...r, id: ex?.id, fin: t.mode === 'jours' ? r.fin : r.debut }} /></div>
       <div className="card" style={{ marginBottom: 12 }}><h3><Ic n="euro" s={20} />Tarif calculé : {eur(calc)}</h3>
-        {r.animaux.map((a: string) => { const l = lignesResa({ ...prev, fin: t.mode === 'jours' ? r.fin : r.debut }, a); return <div key={a} className="tiny muted">{animal(a)?.nom} : {l.length > 1 ? `arrivée ${partLabel(l[0].part)} · ${l.length - 2} jour(s) plein(s) · départ ${partLabel(l.at(-1)!.part)}` : 'un passage'} = <b>{eur(total(l))}</b></div>; })}
+        {r.animaux.map((a: string) => { const l = lignesResa({ ...prev, fin: t.mode === 'jours' ? r.fin : r.debut }, a); return <div key={a} className="tiny muted">{animal(a)?.nom} : {l.length > 1 ? `arrivée ${partLabel(l[0].part)} · ${l.length - 2} jour(s) plein(s) · départ ${partLabel(l.at(-1)!.part)}` : 'un passage'} = <b>{eur(total(l))}</b>{prixPartages(prev, a, true).length > 0 && ' (prix commun, déjà compté)'}</div>; })}
         {!calc && r.animaux.length > 0 && <div className="tiny" style={{ color: 'var(--attt)' }}>Aucun tarif encore réglé pour cette prestation : <button className="lnk" onClick={() => go('tarifs')}>régler les tarifs</button>.</div>}
         <T label="Montant modifié (laisser vide pour garder le calcul)" type="number" step="0.01" value={r.montantManuel} onChange={(v: any) => up({ montantManuel: v })} />
       </div>
@@ -114,7 +114,7 @@ export function ResaDetail({ id }: { id: string }) {
         {m.tels?.[0] && <a className="btn sm ghost" href={waLink(m.tels[0], '')} target="_blank" rel="noreferrer"><Ic n="msg" s={18} />WhatsApp</a>}
         {m.adresse && (r.lieu === 'client' || t.mode === 'creneau') && <a className="btn sm ghost" href={'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(m.adresse)} target="_blank" rel="noreferrer"><Ic n="map" s={18} />Itinéraire</a>}
         <button className="btn sm ghost" onClick={() => go('maitre/' + m.id)}>Fiche</button></div>{m.adresse && <div className="small muted" style={{ marginTop: 6 }}>{m.adresse}</div>}{autresContacts(m).filter(c => c.tel).map((c, i) => <div key={i} className="small" style={{ marginTop: 4 }}>{c.libelle || 'Contact'} : <a className="lnk" href={'tel:' + c.tel}>{c.tel}</a></div>)}</div>}
-      <div className="card"><h3><Ic n="euro" s={20} />Montant : {eur(montantResa(r))}</h3>
+      <div className="card"><h3><Ic n="euro" s={20} />Montant : {eur(montantResa(resaAJour(r)))}</h3>
         {r.acompte?.montant ? <div className="row sb small"><span>Acompte {eur(+r.acompte.montant)}{r.acompte.limite ? ` avant le ${fr(r.acompte.limite)}` : ''}</span>{r.acompte.recu ? <Badge k="ok">Reçu</Badge> : <button className="btn sm til" onClick={() => go(`paiement/new?r=${r.id}&acompte=1`)}>Acompte reçu</button>}</div> : null}
         <div className="row" style={{ marginTop: 10 }}>{dec ? <button className="btn sm" onClick={() => go('decompte/' + dec.id)}><Ic n="doc" s={18} />Décompte {dec.numero}</button> : <button className="btn sm" onClick={() => go('decompte/new?r=' + r.id)}><Ic n="doc" s={18} />Faire le décompte</button>}</div></div>
       <div className="card"><h3><Ic n="note" s={20} />Journal de séjour</h3>

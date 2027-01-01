@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Top, Ic, go, back, T, Sel, useUI, Empty, Badge, Fab, Seg, Sheet, Ava } from '../ui/kit';
-import { maitre, nomMaitre, maitreDe, animal, settings, saveSettings, nextNumero, statutDecompte, STATUT_DEC, paye, paiementsDe, reservations, lignesResa, typeOf, types, tarifOf, actives, coordDecompte, animaux, prixPour, typeTarif, typesTarifAnimal, aPrixPropre, saveTarifsAnimal } from '../lib/store';
+import { maitre, nomMaitre, maitreDe, animal, settings, saveSettings, nextNumero, statutDecompte, STATUT_DEC, paye, paiementsDe, reservations, lignesResa, typeOf, types, tarifOf, actives, coordDecompte, animaux, prixBase, prixPartages, resaAJour, typeTarif, typesTarifAnimal, aPrixPropre, saveTarifsAnimal } from '../lib/store';
 import { all, get, put, del } from '../lib/db';
 import { today, fr, range, dayType, frLong, holiday, addDays } from '../lib/dates';
 import { eur, round2, partLabel, texteTarifs, type Prix, type Tranche } from '../lib/pricing';
@@ -12,7 +12,7 @@ export function Decomptes() {
   return <><Top title="Décomptes" actions={<><button className="ib" aria-label="Modèle" onClick={() => go('modele')}><Ic n="doc" /></button><button className="ib" aria-label="Tarifs" onClick={() => go('tarifs')}><Ic n="euro" /></button></>} />
     <div className="pad stack page">
       <Seg label="Filtre" value={f} onChange={setF} opts={[['tous', 'Tous'], ['a_payer', 'À payer'], ['partiel', 'Partiels'], ['paye', 'Payés']]} />
-      {sans.length > 0 && <div className="card"><h3>À faire</h3>{sans.map(r => <button key={r.id} className="item" style={{ padding: '6px 0' }} onClick={() => go('decompte/new?r=' + r.id)}><span>{typeOf(r.typeId).icon}</span><div className="b"><b>{r.animaux.map((a: string) => animal(a)?.nom).join(', ')}</b><small>{fr(r.debut)} → {fr(r.fin)} · {eur(r.montant)}</small></div><span className="btn sm til">Faire</span></button>)}</div>}
+      {sans.length > 0 && <div className="card"><h3>À faire</h3>{sans.map(r => <button key={r.id} className="item" style={{ padding: '6px 0' }} onClick={() => go('decompte/new?r=' + r.id)}><span>{typeOf(r.typeId).icon}</span><div className="b"><b>{r.animaux.map((a: string) => animal(a)?.nom).join(', ')}</b><small>{fr(r.debut)} → {fr(r.fin)} · {eur(resaAJour(r).montant)}</small></div><span className="btn sm til">Faire</span></button>)}</div>}
       {list.length ? <div className="list">{list.map(d => { const s = statutDecompte(d); return <button key={d.id} className="item" onClick={() => go('decompte/' + d.id)}>
         <div className="b"><b>{d.numero} · {d.maitreNom}</b><small>{(d.animauxNoms || []).join(', ')} · {fr(d.date)}</small></div><div style={{ textAlign: 'right' }}><b className="num">{eur(d.total)}</b><Badge k={s === 'paye' ? 'ok' : s === 'partiel' ? 'att' : 'err'}>{STATUT_DEC[s]}</Badge></div></button>; })}</div>
         : <Empty icon="doc">Aucun décompte. Ouvre une réservation et touche « Faire le décompte ».</Empty>}
@@ -21,17 +21,18 @@ export function Decomptes() {
 /** Tarifs réellement appliqués aux animaux de ces réservations (prix propres et prix déjà figés compris). */
 function tarifsTxt(resas: any[]) {
   return texteTarifs(resas.flatMap(r => r.animaux.map((a: string) => { const tid = typeTarif(r.typeId, a); const t = typeOf(tid);
-    return { typeId: tid, label: t.label, chien: t.espece === 'chien', unite: tarifOf(tid).unite, nom: animal(a)?.nom || 'Animal', prix: prixPour(r, a) }; })), resas.length > 1);
+    return { typeId: tid, label: t.label, chien: t.espece === 'chien', unite: tarifOf(tid).unite, nom: animal(a)?.nom || 'Animal', prix: { ...prixBase(r, a), communs: prixPartages(r, a) } }; })), resas.length > 1);
 }
 export function buildDecompte(rid: string) {
   const r = get('resas', rid); const mid = r.maitreId || maitreDe(animal(r.animaux[0]))?.id;
   const grp = reservations().filter(x => x.statut !== 'annulee' && x.id !== r.id && (x.maitreId === mid) && x.debut <= (r.fin || r.debut) && (x.fin || x.debut) >= r.debut && typeOf(x.typeId).mode === 'jours' && !all('decomptes').some(d => d.reservationIds?.includes(x.id)));
-  const resas = [r, ...grp]; const ids: string[] = []; const rOf: Record<string, any> = {};
-  for (const x of resas) for (const a of x.animaux) if (!ids.includes(a)) { ids.push(a); rOf[a] = x; }
+  const ids: string[] = []; const rOf: Record<string, any> = {};
+  // Un animal présent dans deux réservations n'est compté que dans la première
+  const resas = [r, ...grp].map(x => { const miens = x.animaux.filter((a: string) => !ids.includes(a)); const y = resaAJour({ ...x, animaux: miens }); for (const a of miens) { ids.push(a); rOf[a] = y; } return y; });
   const m = maitre(mid); const per: Record<string, Record<string, any>> = {};
   for (const a of ids) { per[a] = {}; for (const l of lignesResa(rOf[a], a)) per[a][l.date] = l; }
   const dates = [...new Set(Object.values(per).flatMap(p => Object.keys(p)))].sort();
-  const lignes = dates.map(d => { const any = ids.map(a => per[a][d]).find(Boolean); return { date: d, label: any.label[0].toUpperCase() + any.label.slice(1), heure: ids.map(a => per[a][d]?.heure).find(h => h && !h.includes('–')) || (any.heure || ''), type: dayType(d), montants: ids.map(a => per[a][d] ? (per[a][d].part === 0 ? null : per[a][d].montant) : null) }; });
+  const lignes = dates.map(d => { const any = ids.map(a => per[a][d]).find(Boolean); return { date: d, label: any.label[0].toUpperCase() + any.label.slice(1), heure: ids.map(a => per[a][d]?.heure).find(h => h && !h.includes('–')) || (any.heure || ''), type: dayType(d), montants: ids.map(a => per[a][d] ? (!per[a][d].montant ? null : per[a][d].montant) : null) }; });
   const ac = resas.reduce((s, x) => s + (x.acompte?.recu ? +x.acompte.montant || 0 : 0), 0);
   return recalc({ numero: nextNumero(), date: today(), echeance: addDays(today(), 14), maitreId: mid, maitreNom: nomMaitre(m), reservationIds: resas.map(x => x.id), animaux: ids, animauxNoms: ids.map(a => animal(a)?.nom), lieu: r.lieu, lignes, libres: [], remise: null, mentions: [...settings().mentions], tarifsTxt: tarifsTxt(resas), acompteDeduit: ac, ...coordDecompte(null) });
 }
@@ -46,7 +47,9 @@ export function DecompteForm({ id, q }: { id?: string; q: URLSearchParams }) {
   const set = (p: any) => setD((x: any) => recalc({ ...x, ...p }));
   const setM = (li: number, ai: number, v: string) => set({ lignes: d.lignes.map((l: any, i: number) => i === li ? { ...l, montants: l.montants.map((m: any, j: number) => j === ai ? (v.trim() === '' || v.trim() === '/' ? null : +v.replace(',', '.')) : m) } : l) });
   const retirer = (ai: number) => set({ animaux: d.animaux.filter((_: any, i: number) => i !== ai), animauxNoms: d.animauxNoms.filter((_: any, i: number) => i !== ai), lignes: d.lignes.map((l: any) => ({ ...l, montants: l.montants.filter((_: any, i: number) => i !== ai) })) });
-  const save = async () => { const s = await put('decomptes', d); toast('Décompte ' + d.numero + ' enregistré'); go('decompte/' + s.id); };
+  const save = async () => {
+    if (!id) for (const i of d.reservationIds || []) { const r = get('resas', i), n = r && resaAJour(r); if (n && n !== r) await put('resas', n); } // la réservation garde le prix utilisé par son décompte
+    const s = await put('decomptes', d); toast('Décompte ' + d.numero + ' enregistré'); go('decompte/' + s.id); };
   return <><Top backTo title={`Décompte ${d.numero}`} sub={d.maitreNom} />
     <div className="pad stack page" style={{ maxWidth: 860 }}>
       {!rid && !id && <Sel label="Maître" value={d.maitreId} onChange={v => set({ maitreId: v, maitreNom: nomMaitre(maitre(v)) })} opts={[['', '—'], ...all('maitres').map(m => [m.id, nomMaitre(m)] as [string, string])]} />}
@@ -129,7 +132,7 @@ export function PrixAnimalSheet({ id, onClose }: { id: string; onClose: () => vo
     <p className="small muted" style={{ marginTop: 0 }}>Remplis seulement ce qui change. Une case vide garde le tarif général (écrit en gris).</p>
     {typesTarifAnimal(id).map(t => { const g = tarifOf(t.id); return <div key={t.id} className="card" style={{ marginBottom: 10 }}><h3>{t.icon} {t.label}</h3>
       <div className="g3">{CASES.map(([k, l]) => <T key={k} label={l} type="number" step="0.5" min="0" value={p[t.id]?.[k]} placeholder={g[k] == null ? '' : String(g[k])} onChange={(v: any) => setP((x: any) => ({ ...x, [t.id]: { ...x[t.id], [k]: v } }))} />)}</div></div>; })}
-    <p className="tiny muted">Vaut pour les nouvelles réservations de {a.nom}.</p>
+    <p className="tiny muted">Ce prix passe avant le tarif général pour {a.nom}, dès le prochain décompte. Les décomptes déjà faits ne changent pas.</p>
     <div className="row end">{aPrixPropre(a) && <button className="btn ghost" onClick={() => save({})}>Revenir au tarif général</button>}<button className="btn" onClick={() => save(p)}><Ic n="check" s={20} />Enregistrer</button></div>
   </Sheet>;
 }
@@ -152,10 +155,11 @@ export function Tarifs() {
     <div className="tiny muted">Une heure pile tombe dans la tranche qui commence à cette heure.</div></div>;
   return <><Top backTo="decomptes" title="Tarifs" />
     <div className="pad page stack" style={{ maxWidth: 760 }}>
-      <div className="warn info">Un changement de prix vaut pour les nouvelles réservations ; les réservations déjà enregistrées gardent leurs prix.</div>
+      <div className="warn info">Un changement de prix vaut pour les nouvelles réservations ; les réservations déjà enregistrées gardent leurs prix. Seul le prix mis dans la fiche d’un animal passe avant : il est utilisé dès le prochain décompte.</div>
       {tf.map((t, i) => { const ty = typeOf(t.typeId); return <div key={t.typeId} className="card"><h3>{ty.icon} {ty.label}</h3>
         <div className="g3">{(['semaine', 'weekend', 'ferie'] as const).map(k => <T key={k} label={k === 'semaine' ? 'Semaine (€)' : k === 'weekend' ? 'Sam. / dim. (€)' : 'Férié (€)'} type="number" step="0.5" value={t[k]} onChange={(v: any) => setTf(tf.map((x, j) => j === i ? { ...x, [k]: v } : x))} />)}</div>
         <Sel label="Unité" value={t.unite} onChange={v => setTf(tf.map((x, j) => j === i ? { ...x, unite: v } : x))} opts={[['jour', 'Par jour'], ['passage', 'Par passage']]} />
+        <Sel label="Deuxième unité" value={t.unite2 || 'animal'} onChange={v => setTf(tf.map((x, j) => j === i ? { ...x, unite2: v } : x))} opts={[['animal', 'Par animal'], ['rien', 'Rien']]} hint={t.unite2 === 'rien' ? 'Un seul prix par réservation, même avec plusieurs animaux.' : 'Le prix est compté pour chaque animal.'} />
         {t.semaine == null && <div className="tiny" style={{ color: 'var(--attt)' }}>Tarif à compléter.</div>}</div>; })}
       <PrixParAnimal />
       {trEdit('arrivee', 'Jour d’arrivée : part selon l’heure')}{trEdit('depart', 'Jour de départ : part selon l’heure')}

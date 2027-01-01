@@ -60,4 +60,27 @@ describe('prix par animal', () => {
     await store.saveTarifsAnimal(rex.id, {}); expect('tarifs' in store.animal(rex.id)).toBe(false);
     expect(store.prixPour(sejour([rex.id]), rex.id)).toEqual(chien); expect(store.montantResa(neuf)).toBe(242);
   });
+  it('2e unité « rien » : compté une fois par réservation ; absente ou « par animal » : comme avant', async () => {
+    const [a, b, c] = await Promise.all(['A', 'B', 'C'].map(nom => db.put('animaux', { nom, espece: 'chien', maitres: [] })));
+    const chat = await db.put('animaux', { nom: 'D', espece: 'chat', maitres: [] });
+    const sejour = (...animaux: string[]): any => ({ typeId: 'garde-chien', animaux, debut: '2026-10-21', hDebut: '18:30', fin: '2026-10-29', hFin: '18:30' });
+    const t = db.all('tarifs').find((x: any) => x.typeId === 'garde-chien');
+    const avant = await store.saveResa(sejour(a.id, b.id)); expect(avant.montant).toBe(260); expect(avant.prixFiges[a.id].communs).toBeUndefined();
+    await db.put('tarifs', { ...t, unite2: 'animal' }); expect(store.montantResa(sejour(a.id, b.id))).toBe(260);
+    await db.put('tarifs', { ...t, unite2: 'rien' });
+    expect(store.montantResa(avant)).toBe(260); // réservation existante inchangée
+    const r = await store.saveResa(sejour(a.id, b.id, c.id)); expect(r.montant).toBe(130);
+    expect(store.montantResa({ ...r, animaux: [b.id, c.id] })).toBe(130); // retirer le premier ne rend pas le séjour gratuit
+    expect(store.montantResa(sejour(a.id, chat.id))).toBe(130 + store.montantResa(sejour(chat.id))); // le chat garde son propre tarif
+    expect(store.prixPartages(r, a.id)).toEqual(['semaine', 'weekend', 'ferie']);
+    expect(texteTarifs([a, b].map(x => ({ typeId: 'garde-chien', label: 'Garde de chien', chien: true, unite: 'jour', nom: x.nom, prix: { ...store.prixBase(r, x.id), communs: store.prixPartages(r, x.id) } }))).map(x => x.t))
+      .toEqual(['15euros/jour en semaine (un seul prix pour tous les animaux)', '20euros les samedis, dimanches et jours fériés (un seul prix pour tous les animaux)']);
+    // prix de la fiche : compté en plus du prix commun des autres, même pour le premier animal
+    await store.saveTarifsAnimal(a.id, { 'garde-chien': { semaine: 10, weekend: 10, ferie: 10 } });
+    const seulA = store.montantResa(sejour(a.id)); expect(store.montantResa(sejour(a.id, b.id, c.id))).toBe(seulA + 130);
+    // il passe aussi avant le prix figé, tant qu'il n'y a pas de décompte
+    expect(store.montantResa(store.resaAJour(r))).toBe(seulA + 130); expect(store.resaAJour(avant).montant).toBe(seulA + 130);
+    await db.put('decomptes', { numero: '2026-001', reservationIds: [avant.id] }); expect(store.resaAJour(avant)).toBe(avant);
+    await db.put('tarifs', { ...t, unite2: 'animal' });
+  });
 });

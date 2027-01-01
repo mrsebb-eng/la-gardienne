@@ -1,7 +1,7 @@
 import { PREFS_DEFAUT, type ThemePrefs } from './themes';
 import * as db from './db';
 import { all, get, put } from './db';
-import { DEFAULT_TRANCHES, calcGarde, prixFusion, type Prix, round2, total, type Tranches } from './pricing';
+import { DEFAULT_TRANCHES, calcGarde, prixFusion, type Prix, type PrixBase, round2, total, type Tranches } from './pricing';
 import { addDays, range, dayType, today, dt, iso, toMin } from './dates';
 import { PALETTE, deltaE, SEUIL_PROCHE } from './colors';
 
@@ -86,7 +86,7 @@ export async function ensureDefaults() {
 }
 export const types = (): Type[] => all<Type>('types').filter(t => !t.archive).sort((a, b) => a.ordre - b.ordre);
 export const typeOf = (id: string) => get<Type>('types', id) || DEFAULT_TYPES[0];
-export const tarifOf = (typeId: string): Prix & { unite: string } => {
+export const tarifOf = (typeId: string): Prix & { unite: string; unite2?: 'animal' | 'rien' } => {
   const t = all('tarifs').find(x => x.typeId === typeId); return t ? t : { semaine: null, weekend: null, ferie: null, unite: 'jour' };
 };
 // Animaux & maîtres
@@ -158,9 +158,39 @@ export async function saveTarifsAnimal(aId: string, tarifs: Record<string, Parti
   const { tarifs: _, ...reste } = a;
   await put('animaux', { ...reste, ...(Object.keys(propres).length ? { tarifs: propres } : {}), historique: [...(a.historique || []), { date: new Date().toISOString(), champs: 'prix' }] });
 }
-export function prixPour(r: any, aId: string): Prix {
+// 2e unité d'un tarif (champ facultatif unite2) : 'animal' ou absent = prix compté pour chaque animal (comme toujours) ; 'rien' = compté une seule fois par réservation.
+const CASES_PRIX = ['semaine', 'weekend', 'ferie'] as const;
+/** Prix de l'animal avant partage : c'est lui qui est figé dans la réservation, pour rester juste si on ajoute ou retire un animal. */
+export function prixBase(r: any, aId: string): PrixBase {
   if (r.prixFiges?.[aId]) return r.prixFiges[aId];
-  const tid = typeTarif(r.typeId, aId); return prixFusion(animal(aId)?.tarifs?.[tid], tarifOf(tid));
+  const tid = typeTarif(r.typeId, aId), g = tarifOf(tid), propre = animal(aId)?.tarifs?.[tid];
+  if (g.unite2 !== 'rien' || g.semaine == null) return prixFusion(propre, g);
+  const communs = CASES_PRIX.filter(k => propre?.[k] == null);
+  return { ...prixFusion(propre, { semaine: g.semaine, weekend: g.weekend ?? g.semaine, ferie: g.ferie ?? g.semaine }), ...(communs.length ? { communs } : {}) };
+}
+/** Cases de prix réellement partagées avec un autre animal de la réservation (avant = seulement ceux qui le précèdent). */
+export function prixPartages(r: any, aId: string, avant = false): (keyof Prix)[] {
+  const ids: string[] = r.animaux || [], i = ids.indexOf(aId), tid = typeTarif(r.typeId, aId);
+  const autres = ids.filter((b, j) => b !== aId && (!avant || j < i) && typeTarif(r.typeId, b) === tid);
+  return (prixBase(r, aId).communs || []).filter(k => autres.some(b => prixBase(r, b).communs?.includes(k)));
+}
+/** Prix compté pour cet animal : un prix commun est porté par le premier animal concerné, 0 pour les suivants. */
+export function prixPour(r: any, aId: string): Prix {
+  const p = prixBase(r, aId), deja = prixPartages(r, aId, true); const v = (k: keyof Prix) => deja.includes(k) ? 0 : p[k];
+  return { semaine: v('semaine'), weekend: v('weekend'), ferie: v('ferie') };
+}
+/** Le prix mis dans la fiche d'un animal passe avant le prix figé, tant que la réservation n'a pas de décompte. Le tarif général, lui, reste figé. */
+export function resaAJour(r: any): any {
+  if (!r?.prixFiges || (r.id && all('decomptes').some(d => (d.reservationIds || []).includes(r.id)))) return r;
+  const figes = { ...r.prixFiges }; let change = false;
+  for (const a of r.animaux || []) {
+    const propre = animal(a)?.tarifs?.[typeTarif(r.typeId, a)], f = figes[a];
+    if (!f || !propre || !CASES_PRIX.some(k => propre[k] != null && (propre[k] !== f[k] || f.communs?.includes(k)))) continue;
+    const communs = (f.communs || []).filter((k: keyof Prix) => propre[k] == null);
+    figes[a] = { ...prixFusion(propre, f), ...(communs.length ? { communs } : {}) }; change = true;
+  }
+  if (!change) return r;
+  const n = { ...r, prixFiges: figes }; return { ...n, montant: montantResa(n) };
 }
 export function lignesResa(r: any, aId: string) {
   const t = typeOf(r.typeId); const p = prixPour(r, aId);
@@ -171,7 +201,8 @@ export function lignesResa(r: any, aId: string) {
 export const montantResa = (r: any) => r.montantManuel != null && r.montantManuel !== '' ? +r.montantManuel : round2((r.animaux || []).reduce((s: number, a: string) => s + total(lignesResa(r, a)), 0));
 export async function saveResa(r: any) {
   if (!r.prixFiges) { r.prixFiges = {}; }
-  for (const a of r.animaux || []) if (!r.prixFiges[a]) r.prixFiges[a] = prixPour({ ...r, prixFiges: null }, a);
+  for (const a of r.animaux || []) if (!r.prixFiges[a]) r.prixFiges[a] = prixBase({ ...r, prixFiges: null }, a);
+  r = resaAJour(r);
   r.tranches ||= settings().tranches; r.montant = montantResa(r);
   const saved = await put('resas', r);
   for (const id of r.animaux || []) { const m = maitreDe(animal(id)); if (m) await put('maitres', { ...m, derniereActivite: today() }); }
