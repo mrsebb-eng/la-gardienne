@@ -133,14 +133,17 @@ async function copieDuJour(k: CryptoKey, head: any, m: Snap, files: g.DFile[]) {
 }
 // Refuser les suppressions demandées : les fiches gardées ici sont renvoyées partout
 export async function garderMesFiches() { for (const c in db.data) for (const r of Object.values<any>(db.data[c])) await db.put(c, r); set({ suppressions: undefined }); await synchroniser({ force: true, interactif: true }); }
-export type Ancienne = { id: string; rev?: string; date: string; n?: any };
+export type Ancienne = { id: string; rev?: string; date: string; n?: any; taille?: number };
 // Copies datées + anciennes versions gardées par Google (la dernière de chaque jour)
 export async function anciennes(): Promise<Ancienne[]> {
   const cfg = await db.getSync(); if (!cfg) throw new Error('Active d’abord la synchronisation.');
   if (!g.hasToken()) await g.signIn(cfg.email);
   const files = await g.list(); const out: Ancienne[] = files.filter(f => f.name.startsWith(COPIE)).map(f => ({ id: f.id, date: f.name.slice(COPIE.length, COPIE.length + 10), n: f.appProperties }));
   const main = files.find(f => f.name === MAIN);
-  if (main) { const j = new Map<string, any>(); for (const v of (await g.versions(main.id)).slice(0, -1)) { const x = db.jour(new Date(v.modifiedTime)); if (!j.has(x) || j.get(x).modifiedTime < v.modifiedTime) j.set(x, v); } for (const v of j.values()) out.push({ id: main.id, rev: v.id, date: v.modifiedTime }); }
+  if (main) { // pour chaque jour : la dernière version et la plus grosse (celle d'avant une suppression)
+    const j = new Map<string, any[]>(); for (const v of (await g.versions(main.id)).slice(0, -1)) { const x = db.jour(new Date(v.modifiedTime)); j.set(x, [...(j.get(x) || []), v]); }
+    for (const l of j.values()) for (const v of new Set([l.reduce((a, b) => b.modifiedTime >= a.modifiedTime ? b : a), l.reduce((a, b) => +(b.size || 0) > +(a.size || 0) ? b : a)])) out.push({ id: main.id, rev: v.id, date: v.modifiedTime, taille: +(v.size || 0) });
+  }
   return out.sort((a, b) => b.date.localeCompare(a.date));
 }
 export async function lireAncienne(a: Ancienne) {

@@ -228,13 +228,28 @@ export async function lireCopie(id: string) {
   const c = (await copies()).find(x => x.id === id); if (!c) throw new Error('Copie introuvable.');
   try { return await decJSON(key!, c.e); } catch { throw new Error('Cette copie ne peut pas être lue avec ce mot de passe. Cherche plutôt dans Google Drive : Plus › Sauvegarde.'); }
 }
+// Ce qui a été supprimé, quand et comment. Aucun nom : peut être envoyé sans risque.
+export function diagnostic() {
+  const LIB: Record<string, string> = { animaux: 'animaux', maitres: 'maîtres', resas: 'réservations', decomptes: 'décomptes', paiements: 'paiements' };
+  const o = [`Fiches présentes : ${Object.keys(LIB).map(c => `${Object.keys(data[c] || {}).length} ${LIB[c]}`).join(', ')}`];
+  const orph = Object.values<any>(data.resas || {}).filter(r => (r.animaux || []).some((a: string) => !data.animaux?.[a])).length; o.push(`Réservations dont la fiche animal manque : ${orph}`);
+  const g = new Map<string, Record<string, Set<string>>>(); let tot = 0;
+  for (const [k, d] of Object.entries(tomb)) { const c = k.split('/')[0]; if (!LIB[c]) continue; tot++; const m = jour(new Date(d)) + ' ' + new Date(d).toTimeString().slice(0, 5); const x = g.get(m) || {}; (x[c] ||= new Set()).add(k + '|' + d); g.set(m, x); }
+  o.push(tot ? 'Suppressions :' : 'Aucune suppression enregistrée.');
+  for (const [m, x] of [...g].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 12)) {
+    const l = Object.values(x).flatMap(s => [...s]); const bloc = l.length > 2 && new Set(l.map(v => v.split('|')[1])).size === 1;
+    o.push(`- ${m} : ${Object.entries(x).map(([c, s]) => `${s.size} ${LIB[c]}`).join(', ')}${bloc ? ' (d’un seul coup : import d’un fichier ou retour à une copie)' : ' (une par une)'}`);
+  }
+  if (illisibles) o.push(`Éléments illisibles : ${illisibles}`);
+  return o.join('\n');
+}
 // tout = revenir exactement à la copie ; sinon remettre seulement les fiches qui manquent, sans toucher aux autres
 export async function restaurer(d: Etat['data'], tout = false) {
   await copier('avant'); let n = 0;
   if (tout) await replaceAll({ data: d });
   else {
     const now = new Date().toISOString(), t = { ...tomb }; const recs: [string, Enc][] = [];
-    for (const c in d) for (const id in d[c]) if (!data[c]?.[id]) { recs.push([`${c}/${id}`, await encJSON(key!, { ...d[c][id], updated: now })]); delete t[`${c}/${id}`]; n++; }
+    for (const c in d) for (const id in d[c]) if (!data[c]?.[id] || (data[c][id].anonyme && !d[c][id].anonyme)) { recs.push([`${c}/${id}`, await encJSON(key!, { ...d[c][id], updated: now })]); delete t[`${c}/${id}`]; n++; }
     await ecrire(multi(['recs', 'meta'], 'readwrite', x => { for (const [k, v] of recs) x.objectStore('recs').put(v, k); x.objectStore('meta').put(t, 'tomb'); }));
     await loadAll(); changed();
   }

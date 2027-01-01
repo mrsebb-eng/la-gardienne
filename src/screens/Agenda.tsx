@@ -8,7 +8,9 @@ import { themeCase, ThemeStrip } from '../ui/theme';
 import { img } from '../lib/themes';
 const filt = { types: [] as string[], animaux: [] as string[] };
 const pass = (r: any) => (!filt.types.length || filt.types.includes(r.typeId)) && (!filt.animaux.length || r.animaux?.some((a: string) => filt.animaux.includes(a)));
-export const dayItems = (d: string) => { const o: { a: any; t: any; r: any }[] = []; for (const r of actives()) if (covers(r, d) && pass(r)) for (const id of r.animaux || []) { const a = animal(id); if (a) o.push({ a, t: typeOf(r.typeId), r }); } return o; };
+// Une réservation reste visible même si la fiche de l'animal manque
+const INTROUVABLE = { nom: 'Fiche animal introuvable', couleur: '#576574' };
+export const dayItems = (d: string) => { const o: { a: any; t: any; r: any }[] = []; for (const r of actives()) if (covers(r, d) && pass(r)) for (const id of r.animaux || []) { o.push({ a: animal(id) || INTROUVABLE, t: typeOf(r.typeId), r }); } return o; };
 const cls = (d: string, m?: string) => ['day', holiday(d) ? 'fer' : dow(d) >= 5 ? 'we' : '', d === today() ? 'today' : '', m && d.slice(0, 7) !== m ? 'out' : ''].join(' ');
 function Month({ d, onDay }: { d: string; onDay: (x: string) => void }) {
   const y = +d.slice(0, 4), m = +d.slice(5, 7) - 1; const days = monthGrid(y, m); const s = settings(); const lp = useRef<any>();
@@ -36,7 +38,7 @@ function Week({ d, onDay }: { d: string; onDay: (x: string) => void }) {
       {days.map(x => <div key={x} className={'col ' + (holiday(x) ? 'fer' : dow(x) >= 5 ? 'we' : '')} onClick={() => onDay(x)}>
         {Array.from({ length: H1 - H0 }, (_, i) => <div key={i} className="hl" />)}
         {actives().filter(r => covers(r, x) && pass(r)).flatMap(r => {
-          const t = typeOf(r.typeId); const a = animal(r.animaux?.[0]); const c = a?.couleur || '#576574'; const nm = r.animaux.map((i: string) => animal(i)?.nom).join(', ');
+          const t = typeOf(r.typeId); const a = animal(r.animaux?.[0]); const c = a?.couleur || '#576574'; const nm = (r.animaux || []).map((i: string) => animal(i)?.nom || 'animal introuvable').join(', ');
           const ev: [string, number, string][] = t.mode === 'creneau' ? [[r.hDebut, Math.max(30, toMin(r.hFin) - toMin(r.hDebut)), `${t.icon} ${nm}`]] :
             [...(r.debut === x ? [[r.hDebut, 30, `↘ ${t.icon} ${nm}`]] : []), ...((r.fin || r.debut) === x ? [[r.hFin, 30, `↗ ${t.icon} ${nm}`]] : [])] as any;
           return ev.map(([h, dur, l], i) => ({ h, dur, l, c, k: r.id + i }));
@@ -57,7 +59,7 @@ export function DayView({ d }: { d: string }) {
     {mal.map(([x, y]) => <div key={x + y} className="warn err"><Ic n="alert" s={18} />{animal(x)?.nom} et {animal(y)?.nom} ne s’entendent pas et sont présents ce jour-là.</div>)}
     <div className="card"><h3><Ic n="clock" s={20} />Frise de la journée</h3>
       {ev.length ? <div className="list">{ev.map((e, i) => { const a = animal(e.r.animaux?.[0]); return <button key={i} className="item" onClick={() => go('resa/' + e.r.id)}>
-        <b className="num" style={{ width: 54 }}>{heure(e.h)}</b><Ava a={a} s={36} /><div className="b"><b>{e.r.animaux.map((x: string) => animal(x)?.nom).join(', ')}</b><small>{e.l} · {nomMaitre(maitreDe(a))}</small></div></button>; })}</div> : <Empty icon="cal">Rien de prévu ce jour-là.</Empty>}
+        <b className="num" style={{ width: 54 }}>{heure(e.h)}</b><Ava a={a} s={36} /><div className="b"><b>{(e.r.animaux || []).map((x: string) => animal(x)?.nom || 'Fiche animal introuvable').join(', ')}</b><small>{e.l} · {nomMaitre(maitreDe(a))}</small></div></button>; })}</div> : <Empty icon="cal">Rien de prévu ce jour-là.</Empty>}
     </div>
     <div className="card"><h3><Ic n="paw" s={20} />Animaux présents</h3>{pr.length ? <div className="list">{pr.map(a => <div key={a.id} className="item"><Ava a={a} s={38} /><button className="b" style={{ textAlign: 'left' }} onClick={() => go('animal/' + a.id)}><b>{a.nom}</b><small>{a.race || a.espece}</small></button>
       <button className="btn sm danger" onClick={() => go('urgence/' + a.id)}><Ic n="sos" s={18} />Urgence</button></div>)}</div> : <p className="muted small">Aucun.</p>}</div>

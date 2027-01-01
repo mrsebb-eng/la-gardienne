@@ -76,9 +76,9 @@ export async function list(): Promise<DFile[]> {
 }
 export const about = async (): Promise<{ email: string; nom: string }> => { const j = await (await call(`${API}/about?fields=user(emailAddress,displayName)`)).json(); return { email: j.user?.emailAddress || '', nom: j.user?.displayName || '' }; };
 // Anciennes versions d'un fichier, gardées environ 30 jours par Google Drive
-export async function versions(id: string): Promise<{ id: string; modifiedTime: string }[]> {
+export async function versions(id: string): Promise<{ id: string; modifiedTime: string; size?: string }[]> {
   const out: any[] = []; let page = '';
-  do { const j = await (await call(`${API}/files/${id}/revisions?pageSize=200&fields=${encodeURIComponent('nextPageToken,revisions(id,modifiedTime)')}${page ? '&pageToken=' + page : ''}`)).json(); out.push(...(j.revisions || [])); page = j.nextPageToken || ''; } while (page);
+  do { const j = await (await call(`${API}/files/${id}/revisions?pageSize=200&fields=${encodeURIComponent('nextPageToken,revisions(id,modifiedTime,size)')}${page ? '&pageToken=' + page : ''}`)).json(); out.push(...(j.revisions || [])); page = j.nextPageToken || ''; } while (page);
   return out;
 }
 export async function downloadVersion(id: string, rev: string) {
