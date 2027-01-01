@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as db from './lib/db';
-import { ensureDefaults, archiveAttentes } from './lib/store';
+import { settings, ensureDefaults, archiveAttentes } from './lib/store';
 import { tick } from './lib/notifs';
 import { Splash } from './ui/Splash';
 import { ThemeLogo, ThemeColors } from './ui/theme';
@@ -18,13 +18,16 @@ import { Compta, ComptaAnnee, PaiementForm, DepenseForm, Impayes, Km } from './s
 import { Stats } from './screens/Stats';
 import { Videos, VideoDetail, Instagram } from './screens/Videos';
 import { Plus, Themes, Rappels, Parametres, Types, Sauvegarde, Synchro, SyncBandeau } from './screens/Reglages';
+import { Verrou, CodeRecup, Actions } from './screens/Securite';
+import { surveiller } from './lib/verrou';
 import { demarrer as demarrerSync } from './lib/sync';
+import { copier as copierDossier } from './lib/dossier';
 import { preload as preloadGoogle } from './lib/google';
 
 const NAV: [string, string, string, string[]][] = [
   ['agenda', 'cal', 'Agenda', ['agenda', 'resa', 'attente']], ['animaux', 'paw', 'Animaux', ['animaux', 'animal', 'urgence', 'journal']],
   ['maitres', 'users', 'Maîtres', ['maitres', 'maitre', 'contrat']], ['decomptes', 'doc', 'Décomptes', ['decomptes', 'decompte', 'modele', 'tarifs']],
-  ['plus', 'dots', 'Plus', ['plus', 'compta', 'paiement', 'depense', 'impayes', 'km', 'stats', 'videos', 'video', 'instagram', 'rappels', 'themes', 'parametres', 'types', 'sauvegarde', 'sync']],
+  ['plus', 'dots', 'Plus', ['plus', 'compta', 'paiement', 'depense', 'impayes', 'km', 'stats', 'videos', 'video', 'instagram', 'rappels', 'themes', 'parametres', 'types', 'sauvegarde', 'sync', 'code', 'actions']],
 ];
 function Routes() {
   useData(); const route = useRoute(); const wide = useWide();
@@ -44,7 +47,7 @@ function Routes() {
     compta: () => id === 'annee' ? <ComptaAnnee q={q} /> : <Compta q={q} />, paiement: () => <PaiementForm id={id === 'new' ? undefined : id} q={q} />,
     depense: () => <DepenseForm id={id === 'new' ? undefined : id} />, impayes: () => <Impayes />, km: () => <Km />, stats: () => <Stats />,
     videos: () => <Videos />, video: () => <VideoDetail id={id} />, instagram: () => <Instagram q={q} />,
-    plus: () => <Plus />, themes: () => <Themes />, rappels: () => <Rappels q={q} />, parametres: () => <Parametres />, types: () => <Types />, sauvegarde: () => <Sauvegarde />, sync: () => <Synchro />,
+    plus: () => <Plus />, themes: () => <Themes />, rappels: () => <Rappels q={q} />, parametres: () => <Parametres />, types: () => <Types />, sauvegarde: () => <Sauvegarde />, sync: () => <Synchro />, code: () => <CodeRecup />, actions: () => <Actions />,
   };
   useEffect(() => { window.scrollTo(0, 0); }, [path]);
   const page = (R[s[0]] || R.accueil)();
@@ -106,10 +109,10 @@ function Panne() {
 }
 export default function App() {
   const [boot, setBoot] = useState<'loading' | 'new' | 'locked' | 'panne' | 'cle'>('loading'); const [splash, setSplash] = useState(true); const [open, setOpen] = useState(false);
-  useEffect(() => { preloadGoogle(); Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(e => setBoot(e instanceof db.CleManquante ? 'cle' : 'panne')) /* jamais « nouvelle appli » si la lecture échoue */; }, []);
-  const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); db.demanderPersistance(); const copie = () => { if (document.visibilityState === 'visible') db.copier().catch(e => console.error('copie automatique', e)); }; copie(); document.addEventListener('visibilitychange', copie); if (location.hash.length < 3) location.hash = '#/accueil'; };
+  useEffect(() => { db.canal?.addEventListener('message', () => location.reload()); /* mot de passe changé dans une autre fenêtre */ preloadGoogle(); Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(e => setBoot(e instanceof db.CleManquante ? 'cle' : 'panne')) /* jamais « nouvelle appli » si la lecture échoue */; }, []);
+  const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); surveiller(() => settings().verrouMin); db.demanderPersistance(); const copie = () => { if (document.visibilityState === 'visible') db.copier().catch(e => console.error('copie automatique', e)).then(copierDossier); }; copie(); document.addEventListener('visibilitychange', copie); if (location.hash.length < 3) location.hash = '#/accueil'; };
   return <UIProvider>
     {splash && <Splash ready={boot !== 'loading'} onDone={() => setSplash(false)} />}
-    {boot !== 'loading' && (open ? <><Routes /><Reminders /></> : boot === 'panne' ? <Panne /> : boot === 'cle' ? <SansCle onSauvegarde={() => setBoot('new')} /> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}
+    {boot !== 'loading' && (open ? <><Routes /><Reminders /><Verrou /></> : boot === 'panne' ? <Panne /> : boot === 'cle' ? <SansCle onSauvegarde={() => setBoot('new')} /> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}
   </UIProvider>;
 }

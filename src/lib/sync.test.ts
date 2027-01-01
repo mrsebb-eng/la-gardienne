@@ -5,7 +5,7 @@ Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurabl
 const drive = new Map<string, { id: string; name: string; version: string; body: Uint8Array; appProperties?: any }>(); let n = 0;
 const bytes = (b: any) => typeof b === 'string' ? new TextEncoder().encode(b) : new Uint8Array(b);
 const fakeGoogle = () => ({
-  NeedAuth: class extends Error {}, hasToken: () => true, signIn: async () => 'tok', signOut: async () => {}, forgetToken: () => {}, marquer: () => {}, preload: () => {},
+  NeedAuth: class extends Error {}, hasToken: () => true, signIn: async () => 'tok', signOut: async () => {}, forgetToken: () => {}, dossierPermis: () => false, marquer: () => {}, preload: () => {},
   about: async () => ({ email: 'cliente@gmail.com', nom: 'Cliente' }),
   list: async () => [...drive.values()].map(({ body, ...f }) => f),
   download: async (id: string) => drive.get(id)!.body,
@@ -26,14 +26,14 @@ describe('synchronisation entre deux appareils', () => {
     await tel.store.saveSettings({ nom: 'Martine' });
     const photo = await tel.db.putBlob(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' }));
     const rex = await tel.db.put('animaux', { nom: 'Rex', photo });
-    await tel.sync.connecter('synchro123');
+    await tel.sync.connecter('brouette-violette-42');
     expect([...drive.values()].map(f => f.name).sort()).toEqual(['gardienne-copie-' + tel.db.jour() + '.json', 'gardienne-donnees.json', 'gardienne-fichier-' + photo]);
     expect(new TextDecoder().decode([...drive.values()].find(f => f.name.endsWith('.json'))!.body)).not.toContain('Rex'); // chiffré
 
     const tab = await appareil();
     await tab.db.createPassword('autre-mdp-tablette'); await tab.store.ensureDefaults();
     await expect(tab.sync.connecter('mauvais12')).rejects.toThrow(/ne correspond pas/);
-    await tab.sync.connecter('synchro123');
+    await tab.sync.connecter('brouette-violette-42');
     expect(tab.db.get('animaux', rex.id).nom).toBe('Rex');
     expect(tab.store.settings().nom).toBe('Martine');
     expect((await tab.db.getBlobBytes(photo))!.bytes).toEqual(new Uint8Array([1, 2, 3]));
@@ -52,8 +52,8 @@ describe('synchronisation entre deux appareils', () => {
   }, 60000);
   it('téléphone vidé puis reconnecté : Google Drive n’est pas écrasé et tout revient', async () => {
     drive.clear(); const a = await appareil(); await a.db.createPassword('motdepasse1'); await a.store.ensureDefaults();
-    const rex = await a.db.put('animaux', { nom: 'Rex' }); await a.sync.connecter('synchro123');
-    const b = await appareil(); await b.db.createPassword('nouveau-mdp'); await b.store.ensureDefaults(); await b.sync.connecter('synchro123');
+    const rex = await a.db.put('animaux', { nom: 'Rex' }); await a.sync.connecter('brouette-violette-42');
+    const b = await appareil(); await b.db.createPassword('nouveau-mdp'); await b.store.ensureDefaults(); await b.sync.connecter('brouette-violette-42');
     expect(b.db.get('animaux', rex.id).nom).toBe('Rex');
     await a.sync.synchroniser({ force: true }); expect(a.db.get('animaux', rex.id).nom).toBe('Rex');
   }, 60000);

@@ -62,6 +62,7 @@ export const DEFAULT_SETTINGS = {
   carnet: 'Merci de me confier le carnet de vaccination de votre compagnon (ou une copie) lors de son arrivée.',
   rgpd: 'Vos données servent uniquement à la gestion des gardes ; vous pouvez demander leur effacement à tout moment.',
   contratModele: CONTRAT_MODELE, vacancesExtra: [] as [string, string, string][],
+  verrouMin: 5, notifsDiscretes: true,
   themes: { ...PREFS_DEFAUT } as ThemePrefs,
 };
 export type Settings = typeof DEFAULT_SETTINGS;
@@ -77,6 +78,7 @@ const OLD = '2000-01-01T00:00:00.000Z';
 export async function ensureDefaults() {
   // Horodatage ancien : sur un nouvel appareil, les réglages venus de la synchro l'emportent toujours sur ces valeurs par défaut
   const d = (o: any) => db.putRaw(o.c, { ...o.r, created: OLD, updated: OLD });
+  await db.purgerJournal();
   if (!get('settings', 'main')) await d({ c: 'settings', r: DEFAULT_SETTINGS });
   if (!all('types').length) for (const t of DEFAULT_TYPES) await d({ c: 'types', r: t });
   if (!all('tarifs').length) for (const t of DEFAULT_TARIFS) await d({ c: 'tarifs', r: { ...t, effet: today() } });

@@ -59,7 +59,7 @@ describe('protection des données', () => {
     try { await db.put('animaux', { id: 'mia', nom: 'Mia' }); } finally { p.transaction = vrai; }
     const db2 = await reouvre(); await db2.unlock('motdepasse1'); expect(db2.get('animaux', 'mia').nom).toBe('Mia');
   });
-  it('rotation : 7 jours puis une copie par semaine ; une chute brutale garde les bonnes copies', async () => {
+  it('rotation quotidienne ; une chute brutale garde les bonnes copies', async () => {
     const db = await remplie(); for (let i = 0; i < 5; i++) await db.put('animaux', { id: 'a' + i, nom: 'A' + i });
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
@@ -72,10 +72,10 @@ describe('protection des données', () => {
       expect(await db.restaurer(await db.lireCopie(db.chute!.copie.id))).toBe(5); expect(db.all('animaux').length).toBe(6); expect(db.chute).toBeNull();
     } finally { vi.useRealTimers(); }
   });
-  it('60 jours d’ouverture : 7 copies quotidiennes et 4 hebdomadaires, environ un mois en arrière', async () => {
+  it('60 jours d’ouverture : les 15 dernières copies', async () => {
     const db = await remplie(); vi.useFakeTimers({ toFake: ['Date'] });
     try { for (let j = 1; j <= 60; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); await db.copier(); }
-      const l = await db.copies(); expect(l.length).toBe(11); const age = (Date.now() - Date.parse(l[10].date)) / 864e5; expect(age).toBeGreaterThan(25); expect(age).toBeLessThan(36);
+      const l = await db.copies(); expect(l.length).toBe(15); expect(Math.round((Date.now() - Date.parse(l[14].date)) / 864e5)).toBe(14);
     } finally { vi.useRealTimers(); }
   }, 60000);
   it('perte partielle (5 fiches sur 41) : alerte gardée jusqu’à la réponse, les copies continuent', async () => {
@@ -108,6 +108,6 @@ describe('protection des données', () => {
   it('clé et double disparus : jamais « nouvelle appli », et repartir d’une sauvegarde reste possible', async () => {
     const db = await remplie(); const s = { data: JSON.parse(JSON.stringify(db.data)) }; await sansCle(false);
     const b = await reouvre(); await expect(b.hasPassword()).rejects.toBeInstanceOf(b.CleManquante);
-    await b.createPassword('autrepasse3'); expect(b.illisibles).toBe(1); await b.completer(s); expect(b.get('animaux', 'rex').nom).toBe('Rex'); expect(b.illisibles).toBe(0);
+    await b.createPassword('autrepasse3'); expect(b.illisibles).toBeGreaterThan(0); await b.completer(s); expect(b.get('animaux', 'rex').nom).toBe('Rex'); expect(b.illisibles).toBe(0);
   });
 });

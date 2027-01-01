@@ -172,3 +172,8 @@ h1,h2,h3{font-weight:800;margin:0;line-height:1.2}
 .splash .sp-masc{position:absolute;left:0;right:0;bottom:6vh;display:flex;justify-content:center;gap:8px;transition:opacity .4s}
 .splash .sp-masc img{width:52px;height:52px;filter:drop-shadow(0 3px 3px rgba(0,0,0,.3))}
 .timg{width:30px;height:30px;flex:none}
+
+/* Verrouillage : rien d'autre que l'écran du mot de passe n'est visible ni utilisable */
+html.ferme #root>*:not(.verrou),html.ferme #root>*:not(.verrou) *{visibility:hidden!important}
+.verrou{position:fixed;inset:0;z-index:300;overflow:auto;background:var(--vert)}.verrou .lock{min-height:100%}
+.code-recup{font:700 22px/1.6 ui-monospace,monospace;letter-spacing:1px;text-align:center;background:var(--fond);border-radius:14px;padding:14px;overflow-wrap:anywhere;user-select:all}

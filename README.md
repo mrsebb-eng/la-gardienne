@@ -26,4 +26,4 @@ Dossier `worker/` : un Cloudflare Worker qui garde le jeton Instagram (aucune do
 1. Créer une application sur developers.facebook.com, produit « Instagram API avec connexion Instagram », autorisation `instagram_business_basic`. URL de redirection : `https://<worker>/auth/callback`.
 2. `wrangler kv namespace create SESSIONS`, reporter l'id dans `wrangler.toml`, ainsi que `APP_ORIGIN` (adresse de l'application) et `IG_APP_ID`.
 3. `wrangler secret put IG_APP_SECRET` et `wrangler secret put ENC_KEY` (32 octets aléatoires en base64 : `openssl rand -base64 32`).
-4. `wrangler deploy`, puis coller l'adresse du worker dans l'application : Vidéos › Connexion à Instagram › Réglage technique.
+4. `wrangler deploy`, construire l'application avec `VITE_IG_SERVICE=https://<worker>` (sinon la politique de sécurité bloque le service), puis coller l'adresse du worker dans l'application : Vidéos › Connexion à Instagram › Réglage technique.

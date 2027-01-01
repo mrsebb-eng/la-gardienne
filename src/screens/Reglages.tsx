@@ -1,8 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import * as sync from '../lib/sync';
 import * as gg from '../lib/google';
+import * as dossier from '../lib/dossier';
 import { Top, Ic, go, T, Sel, Toggle, Seg, useUI, Empty, Sheet, Badge } from '../ui/kit';
-import { all, get, put, del, changePassword, setReadonly, readonly, copies, lireCopie, restaurer, diagnostic, persistant, type Copie } from '../lib/db';
+import { appareil, nommerAppareil, APPAREILS, aCode, all, get, put, del, changePassword, setReadonly, readonly, copies, lireCopie, restaurer, diagnostic, persistant, type Copie } from '../lib/db';
+import { faible, REGLE } from '../lib/mdp';
+import { fermer } from '../lib/verrou';
 import { settings, saveSettings, types, typeOf, animaux, DEFAULT_RULES } from '../lib/store';
 import { computeRappels, setEtat } from '../lib/notifs';
 import { today, addDays, fr, frLong, VACANCES } from '../lib/dates';
@@ -17,11 +20,13 @@ const M: [string, string, string, string][] = [
   ['videos', 'video', 'Vidéos pub', 'Tes vidéos et Reels Instagram'], ['attente', 'wait', 'Liste d’attente', 'Demandes à placer'], ['rappels', 'bell', 'Rappels et notifications', 'Du jour, à venir, programmés'],
   ['tarifs', 'euro', 'Tarifs', 'Prix et tranches horaires'], ['modele', 'doc', 'Modèle de décompte', 'Coordonnées, IBAN, mentions'], ['types', 'list', 'Types de prestation', 'Icônes et libellés'],
   ['themes', 'palette', 'Thèmes de l’année', 'Décor de Noël, Halloween, Pâques, saisons…'], ['parametres', 'gear', 'Paramètres', 'Agenda, seuils, clinique, mot de passe'], ['sync', 'refresh', 'Synchronisation', 'Mêmes données sur téléphone et tablette (Google Drive)'], ['sauvegarde', 'cloud', 'Sauvegarde, export et import', 'Fichier chiffré, changer d’appareil'],
+  ['code', 'doc', 'Code de récupération', 'Pour ouvrir l’application si tu oublies le mot de passe'], ['actions', 'list', 'Journal des actions', 'Suppressions, imports, exports, mots de passe'],
 ];
 export function Plus() {
   return <><Top title="Plus" />
     <div className="pad stack page" style={{ maxWidth: 760 }}><div className="list">{M.map(([k, i, l, s]) => <button key={k} className="item" onClick={() => go(k)}><span className="ava" style={{ '--c': 'var(--we)', width: 42, height: 42, color: 'var(--vert)', boxShadow: 'none' } as any}><Ic n={i} /></span><div className="b"><b>{l}</b><small>{s}</small></div><Ic n="right" s={18} /></button>)}</div>
-      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.14.1 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
+      <button className="btn ghost block" onClick={fermer}>Verrouiller maintenant</button>
+      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.16.0 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
 }
 const EVTS: [string, string][] = [['arrivee', 'Arrivée'], ['depart', 'Départ'], ['creneau', 'Début de promenade, déplacement ou rencontre'], ['acompte', 'Échéance d’acompte'], ['vaccin', 'Vaccin / vermifuge'], ['medicament', 'Médicament']];
 function RuleEditor({ r, onClose }: { r: any; onClose: () => void }) {
@@ -70,14 +75,18 @@ export function Parametres() {
       {(s.vacancesExtra || []).map((v: any, i: number) => <div key={i} className="g3"><T label="Du" type="date" value={v[0]} onChange={(x: string) => up({ vacancesExtra: s.vacancesExtra.map((y: any, k: number) => k === i ? [x, y[1], y[2]] : y) })} /><T label="Au" type="date" value={v[1]} onChange={(x: string) => up({ vacancesExtra: s.vacancesExtra.map((y: any, k: number) => k === i ? [y[0], x, y[2]] : y) })} /><T label="Nom" value={v[2]} onChange={(x: string) => up({ vacancesExtra: s.vacancesExtra.map((y: any, k: number) => k === i ? [y[0], y[1], x] : y) })} /></div>)}
       <button className="btn sm ghost" onClick={() => up({ vacancesExtra: [...(s.vacancesExtra || []), ['', '', 'Vacances']] })}><Ic n="plus" s={16} />Ajouter une période</button>
       <div className="sec">Rappels</div><T label="Rappel de sauvegarde tous les (jours)" type="number" value={s.sauvegardeJours} onChange={(v: any) => up({ sauvegardeJours: v || 7 })} />
+      <Toggle label="Notifications discrètes" sub="Aucun nom d’animal ni de client sur l’écran verrouillé du téléphone" value={s.notifsDiscretes} onChange={v => up({ notifsDiscretes: v })} />
       <button className="lnk small" onClick={() => go('rappels?tab=programmees')}>Délais des rappels (veille, 1 h avant…) › Rappels programmés</button>
       <div className="sec">Clinique vétérinaire de garde</div><T label="Nom" value={s.clinique.nom} onChange={(v: string) => up({ clinique: { ...s.clinique, nom: v } })} /><div className="g2"><T label="Téléphone" type="tel" value={s.clinique.tel} onChange={(v: string) => up({ clinique: { ...s.clinique, tel: v } })} /><T label="Adresse" value={s.clinique.adresse} onChange={(v: string) => up({ clinique: { ...s.clinique, adresse: v } })} /></div>
       <div className="sec">RGPD</div><T label="Signaler les clients inactifs depuis (années)" type="number" value={s.rgpdAns} onChange={(v: any) => up({ rgpdAns: v || 3 })} />
       <div className="sec" id="contrat">Modèle de contrat et décharge</div><T label="Texte ({gardienne}, {maitre}, {animaux} sont remplacés)" type="textarea" value={s.contratModele} onChange={(v: string) => up({ contratModele: v })} rows={10} />
+      <div className="sec">Verrouillage</div><Sel label="Redemander le mot de passe après" value={String(s.verrouMin)} onChange={v => up({ verrouMin: +v })} opts={[['1', '1 minute hors de l’application'], ['5', '5 minutes'], ['15', '15 minutes'], ['30', '30 minutes']]} hint="Une saisie en cours n’est pas perdue." />
       <div className="sec">Instagram</div><button className="btn sm ghost" onClick={() => go('instagram')}><Ic n="insta" s={16} />{igConnected() ? 'Connecté · gérer' : 'Connecter mon compte'}</button>
       <button className="btn block" style={{ margin: '18px 0' }} onClick={async () => { await saveSettings(s); toast('Paramètres enregistrés'); }}><Ic n="check" s={20} />Enregistrer les paramètres</button>
-      <div className="sec">Changer le mot de passe</div><T label="Mot de passe actuel" type="password" value={pw.a} onChange={(v: string) => setPw({ ...pw, a: v })} /><T label="Nouveau mot de passe" type="password" value={pw.b} onChange={(v: string) => setPw({ ...pw, b: v })} /><T label="Confirme" type="password" value={pw.c} onChange={(v: string) => setPw({ ...pw, c: v })} />
-      <button className="btn ghost" onClick={async () => { if (pw.b.length < 8) return toast('8 caractères au minimum'); if (pw.b !== pw.c) return toast('Les mots de passe ne correspondent pas'); try { await changePassword(pw.a, pw.b); toast('Mot de passe changé'); setPw({ a: '', b: '', c: '' }); } catch (e: any) { toast(e.message); } }}>Changer</button>
+      <div className="sec">Cet appareil</div><Sel label="Nom dans le journal des actions" value={appareil} onChange={nommerAppareil} opts={APPAREILS.map(a => [a, a] as [string, string])} />
+      <button className="lnk small" onClick={() => go('code')}>{aCode ? 'Refaire mon code de récupération' : 'Créer un code de récupération'}</button>
+      <div className="sec">Changer le mot de passe</div><p className="small muted" style={{ marginTop: 0 }}>Il change sur cet appareil seulement. Les fichiers déjà enregistrés gardent l’ancien mot de passe.</p><T label="Mot de passe actuel" type="password" value={pw.a} onChange={(v: string) => setPw({ ...pw, a: v })} /><T label="Nouveau mot de passe" hint={REGLE} type="password" value={pw.b} onChange={(v: string) => setPw({ ...pw, b: v })} /><T label="Confirme" type="password" value={pw.c} onChange={(v: string) => setPw({ ...pw, c: v })} />
+      <button className="btn ghost" onClick={async () => { const r = faible(pw.b); if (r) return toast(r); if (pw.b !== pw.c) return toast('Les mots de passe ne correspondent pas'); try { await changePassword(pw.a, pw.b); toast('Mot de passe changé'); setPw({ a: '', b: '', c: '' }); } catch (e: any) { toast(e.message); } }}>Changer</button>
     </div></>;
 }
 export function Types() {
@@ -95,6 +104,8 @@ export function Types() {
 export function Sauvegarde() {
   const { toast, confirm } = useUI(); const s = settings(); const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [busy, setBusy] = useState(''); const [imp, setImp] = useState<{ f: File; pw: string } | null>(null); const [rempl, setRempl] = useState(false); const [cop, setCop] = useState<Copie[]>([]);
   const lireCopies = () => copies().then(setCop).catch(() => { }); useEffect(() => { lireCopies(); }, []);
+  const dos = useSyncExternalStore(dossier.subscribe, dossier.getEtat); const sy = useSync(); useEffect(() => { dossier.copier(); }, []);
+  const faire = async (txt: string, f: () => Promise<any>) => { setBusy(txt); try { await f(); } catch (e: any) { if (e?.name !== 'AbortError') toast(e.message); } setBusy(''); };
   const [diag, setDiag] = useState(''); const [anc, setAnc] = useState<sync.Ancienne[] | null>(null);
   const reprendre = async (lire: () => Promise<any>, tout: boolean) => {
     setBusy('Lecture de la copie…'); try { const d = await lire(); const k = (c: string) => Object.keys(d[c] || {}).length; const quoi = `${k('animaux')} animaux, ${k('maitres')} maîtres, ${k('resas')} réservations`;
@@ -103,26 +114,35 @@ export function Sauvegarde() {
   const ligne = (k: string, date: string, n: any, note: string, lire: () => Promise<any>, taille = 0) => <div key={k} className="item" style={{ flexWrap: 'wrap' }}><div className="b"><b style={{ fontWeight: 600 }}>{new Date(date).toLocaleDateString('fr-BE', { dateStyle: 'medium' } as any)}{date.length > 10 ? ' ' + new Date(date).toTimeString().slice(0, 5) : ''}</b><small>{n ? `${n.animaux} animaux · ${n.maitres} maîtres · ${n.resas} réservations` : `Ancienne version gardée par Google${taille ? ` · ${Math.max(1, Math.round(taille / 1024))} Ko` : ''}`}{note}</small></div>
     <div className="row"><button className="btn sm" disabled={!!busy || readonly} onClick={() => reprendre(lire, false)}>Récupérer ce qui manque</button><button className="btn sm ghost" disabled={!!busy || readonly} onClick={() => reprendre(lire, true)}>Tout remettre</button></div></div>;
   useEffect(() => { if (location.hash.includes('import=1')) choose(); }, []);
-  const exp = async () => { if (pw.length < 6) return toast('Mot de passe de 6 caractères au minimum'); if (pw !== pw2) return toast('Les mots de passe ne correspondent pas');
+  const exp = async () => { const r = faible(pw); if (r) return toast(r); if (pw !== pw2) return toast('Les mots de passe ne correspondent pas');
     setBusy('Préparation du fichier chiffré…'); try { const b = await exportBackup(pw); const f = new File([b], `Gardienne-sauvegarde-${today()}.gardienne`, { type: 'application/octet-stream' });
       if (!(await share({ title: f.name, files: [f] }))) download(f, f.name); if (partageAnnule) { toast('Partage annulé : aucune sauvegarde enregistrée'); setBusy(''); return; } await saveSettings({ derniereSauvegarde: new Date().toISOString() }); toast('Sauvegarde prête'); setPw(''); setPw2(''); } catch (e: any) { toast(e.message); } setBusy(''); };
   async function choose() { const [f] = await pick('.gardienne,application/octet-stream,*/*'); if (f) setImp({ f, pw: '' }); }
   const doImport = async () => { if (!imp) return; setBusy('Lecture du fichier…'); try { const j = await readBackup(imp.f, imp.pw); const r = resume(j);
-      if (await confirm({ title: rempl ? 'Remplacer toutes les données ?' : 'Ajouter cette sauvegarde à tes données ?', text: `Sauvegarde du ${new Date(r.date).toLocaleString('fr-BE')} : ${r.animaux} animaux, ${r.maitres} maîtres, ${r.resas} réservations, ${r.photos} photos. ${rempl ? 'Tout ce qui n’est pas dans ce fichier sera supprimé, aussi sur tes autres appareils synchronisés.' : 'Rien n’est supprimé : pour chaque fiche, la version la plus récente est gardée.'}`, ok: rempl ? 'Tout remplacer' : 'Ajouter', danger: rempl })) {
+      if (await confirm({ title: rempl ? 'Remplacer toutes les données ?' : 'Ajouter cette sauvegarde à tes données ?', text: `Sauvegarde du ${new Date(r.date).toLocaleString('fr-BE')} : ${r.animaux} animaux, ${r.maitres} maîtres, ${r.resas} réservations, ${r.photos ? r.photos + ' photos' : 'sans les photos'}. ${rempl ? 'Tout ce qui n’est pas dans ce fichier sera supprimé, aussi sur tes autres appareils synchronisés.' : 'Rien n’est supprimé : pour chaque fiche, la version la plus récente est gardée.'}`, ok: rempl ? 'Tout remplacer' : 'Ajouter', danger: rempl })) {
         setBusy('Import en cours…'); await setReadonly(false); await importBackup(j, rempl); toast('Import terminé'); setImp(null); go('accueil'); } } catch (e: any) { toast(e.message); } setBusy(''); };
   return <><Top backTo title="Sauvegarde, export et import" />
     <div className="pad stack page" style={{ maxWidth: 680 }}>
       <div className="card row sb"><div><b>Dernière sauvegarde</b><div className="small muted">{s.derniereSauvegarde ? new Date(s.derniereSauvegarde).toLocaleString('fr-BE', { dateStyle: 'long', timeStyle: 'short' }) : 'Jamais'}</div></div><Badge k={s.derniereSauvegarde ? 'ok' : 'err'}>{s.derniereSauvegarde ? 'OK' : 'À faire'}</Badge></div>
+      <div className="card"><h3><Ic n="archive" s={20} />Dossier « {dossier.NOM} »</h3>
+        <p className="small muted" style={{ marginTop: 0 }}>Une sauvegarde datée par jour, les 15 dernières gardées, sans les photos. Cherche « Sauvegardes La Gardienne » dans ton téléphone ou dans Google Drive pour la retrouver.</p>
+        <div className="sec">Sur ce téléphone</div>
+        {dos.statut === 'ok' ? (dos.fichiers.length ? <div className="list">{dos.fichiers.map(n => <div key={n} className="item"><div className="b"><b style={{ fontWeight: 600 }}>Sauvegarde du {fr(n.match(/\d{4}-\d\d-\d\d/)![0])}</b><small>Mot de passe de l’application</small></div><button className="btn sm" disabled={!!busy || readonly} onClick={() => faire('Ouverture…', async () => { setImp({ f: await dossier.ouvrir(n), pw: '' }); setTimeout(() => document.getElementById('import')?.scrollIntoView({ behavior: 'smooth' }), 50); })}>Remettre</button></div>)}</div> : <p className="small muted">Dossier prêt. La première sauvegarde se fera dès qu’il y aura des fiches.</p>)
+          : dos.statut === 'aucun' ? (dossier.possible() ? <button className="btn block" disabled={!!busy} onClick={() => faire('Création du dossier…', dossier.choisir)}>Créer le dossier sur ce téléphone</button> : <p className="small muted">Ce navigateur ne permet pas de créer un dossier sur le téléphone. Utilise Google Drive ci-dessous.</p>)
+          : <><div className="warn small">{dos.statut === 'permission' ? 'Android demande de redonner l’accès au dossier.' : 'Le dossier est introuvable ou inaccessible.'}</div><div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={() => faire('Accès au dossier…', dossier.autoriser)}>Redonner l’accès</button><button className="btn sm ghost" onClick={() => faire('Création du dossier…', dossier.choisir)}>Choisir un autre endroit</button></div></>}
+        <div className="sec">Dans Google Drive</div>
+        {sy.statut === 'off' ? <button className="btn ghost block" onClick={() => go('sync')}>Activer la synchronisation</button> : sy.dossier ? <a className="btn ghost block" href={`https://drive.google.com/drive/folders/${sy.dossier}`} target="_blank" rel="noopener"><Ic n="cloud" s={18} />Ouvrir le dossier</a> : <button className="btn ghost block" disabled={!!busy} onClick={() => faire('Connexion à Google…', sync.autoriserDossier)}><Ic n="cloud" s={18} />Créer ou retrouver le dossier dans Google Drive</button>}
+        <p className="tiny muted" style={{ marginBottom: 0 }}>Pour remettre un fichier de Google Drive : « Choisir le fichier » ci-dessous, puis Drive. Il s’ouvre avec le mot de passe de synchronisation.</p></div>
       <div className="card"><h3><Ic n="upload" s={20} />Exporter une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Un seul fichier contient tout (fiches, photos, réservations, décomptes, comptabilité), chiffré avec le mot de passe que tu choisis ici. Enregistre-le où tu veux : Google Drive, e-mail à toi-même, clé USB…</p>
-        <T label="Mot de passe du fichier" type="password" value={pw} onChange={setPw} autoComplete="new-password" /><T label="Confirme" type="password" value={pw2} onChange={setPw2} autoComplete="new-password" />
+        <T label="Mot de passe du fichier" hint={REGLE} type="password" value={pw} onChange={setPw} autoComplete="new-password" /><T label="Confirme" type="password" value={pw2} onChange={setPw2} autoComplete="new-password" />
         <div className="warn small" style={{ marginBottom: 10 }}>Sans ce mot de passe, le fichier ne pourra pas être ouvert.</div>
         <button className="btn block" disabled={!!busy} onClick={exp}><Ic n="download" s={18} />Exporter et partager</button></div>
-      <div className="card"><h3><Ic n="restore" s={20} />Importer une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Pour passer à un autre appareil ou mettre la tablette à jour. L’import complète tes données sans rien supprimer, sauf si tu choisis de tout remplacer.</p>
+      <div className="card" id="import"><h3><Ic n="restore" s={20} />Importer une sauvegarde</h3><p className="small muted" style={{ marginTop: 0 }}>Pour passer à un autre appareil ou mettre la tablette à jour. L’import complète tes données sans rien supprimer, sauf si tu choisis de tout remplacer.</p>
         {!imp ? <button className="btn ghost block" disabled={!!busy || readonly} onClick={choose}><Ic n="upload" s={18} />Choisir le fichier</button> : <>
           <div className="small"><b>{imp.f.name}</b> ({Math.round(imp.f.size / 1024)} Ko)</div><T label="Mot de passe du fichier" type="password" value={imp.pw} onChange={(v: string) => setImp({ ...imp, pw: v })} />
           <Toggle label="Tout remplacer" sub="Supprime ce qui n’est pas dans le fichier" value={rempl} onChange={setRempl} />
           <div className="row end"><button className="btn ghost" onClick={() => setImp(null)}>Annuler</button><button className="btn" disabled={!!busy} onClick={doImport}>Importer</button></div></>}</div>
-      <div className="card"><h3><Ic n="clock" s={20} />Copies automatiques</h3><p className="small muted" style={{ marginTop: 0 }}>Une copie des fiches est faite chaque jour où tu ouvres l’application, sans les photos. Sont gardées : les 7 dernières, puis une par semaine pendant 4 semaines. Dès que 5 fiches disparaissent, l’application te prévient.</p>
+      <div className="card"><h3><Ic n="clock" s={20} />Copies automatiques</h3><p className="small muted" style={{ marginTop: 0 }}>Une copie des fiches est faite chaque jour où tu ouvres l’application, sans les photos. Les 15 dernières sont gardées. Dès que 5 fiches disparaissent, l’application te prévient.</p>
         {cop.length ? <div className="list">{cop.map(c => ligne(c.id, c.date, c.n, c.motif === 'avant' ? ' · avant un changement' : '', () => lireCopie(c.id)))}</div> : <p className="small muted">Aucune copie pour l’instant.</p>}
         <div className="sec">Dans Google Drive</div><p className="small muted" style={{ marginTop: 0 }}>Même principe si la synchronisation est active : ces copies survivent à la perte du téléphone.</p>
         {anc ? (anc.length ? <div className="list">{anc.map(a => ligne(a.id + (a.rev || ''), a.date, a.n, '', () => sync.lireAncienne(a), a.taille))}</div> : <p className="small muted">Aucune ancienne version trouvée.</p>) : <button className="btn ghost block" disabled={!!busy} onClick={async () => { setBusy('Recherche dans Google Drive…'); try { setAnc(await sync.anciennes()); } catch (e: any) { toast(e.message); } setBusy(''); }}><Ic n="cloud" s={18} />Chercher dans Google Drive</button>}
@@ -139,12 +159,17 @@ export { typeOf, fr };
 // --- Synchronisation Google Drive ---
 export const useSync = () => useSyncExternalStore(sync.subscribe, sync.getEtat);
 const quand = (d?: string) => d ? new Date(d).toLocaleString('fr-BE', { dateStyle: 'long', timeStyle: 'short' }) : 'Jamais';
-const LIB: Record<string, [string, string]> = { ok: ['ok', 'À jour'], encours: ['info', 'En cours…'], auth: ['att', 'Reconnexion Google'], erreur: ['err', 'Erreur'], horsligne: ['mute', 'Hors connexion'], lecture: ['mute', 'En pause'], off: ['mute', 'Désactivée'] };
+const LIB: Record<string, [string, string]> = { ok: ['ok', 'À jour'], encours: ['info', 'En cours…'], auth: ['att', 'Reconnexion Google'], erreur: ['err', 'Erreur'], horsligne: ['mute', 'Hors connexion'], lecture: ['mute', 'En pause'], off: ['mute', 'Désactivée'], cle: ['att', 'Mot de passe à entrer'] };
 export function Synchro() {
   const e = useSync(); const { toast, confirm } = useUI();
   const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [show, setShow] = useState(false), [busy, setBusy] = useState(''), [err, setErr] = useState('');
   const [cid, setCid] = useState(gg.clientId()), [tech, setTech] = useState(!gg.clientId());
-  const on = e.statut !== 'off';
+  const on = e.statut !== 'off'; const [chg, setChg] = useState(false); const saisie = <>
+        <T label={chg ? 'Nouveau mot de passe de synchronisation' : 'Mot de passe de synchronisation'} hint={e.statut === 'cle' ? undefined : REGLE} type={show ? 'text' : 'password'} value={pw} onChange={setPw} autoComplete="new-password" />
+        <T label="Confirme" type={show ? 'text' : 'password'} value={pw2} onChange={setPw2} autoComplete="new-password" />
+        <label className="row small" style={{ marginBottom: 12 }}><input type="checkbox" checked={show} onChange={x => setShow(x.target.checked)} style={{ width: 22, height: 22 }} /> Afficher le mot de passe</label></>;
+  const changer = async () => { setErr(''); const r = faible(pw); if (r) return setErr(r); if (pw2 !== pw) return setErr('Les deux mots de passe ne correspondent pas.');
+    try { await sync.changerCle(pw, setBusy); setPw(''); setPw2(''); setChg(false); toast('Nouveau mot de passe de synchronisation actif'); } catch (x: any) { setErr(x.message); } setBusy(''); };
   const connect = async () => {
     setErr(''); if (pw.length < 8) return setErr('8 caractères au minimum.'); if (pw2 !== pw) return setErr('Les deux mots de passe ne correspondent pas.');
     try { await sync.connecter(pw, setBusy); setPw(''); setPw2(''); toast('Synchronisation activée'); } catch (x: any) { setErr(x.message); }
@@ -163,21 +188,24 @@ export function Synchro() {
         {e.progres && <div className="small muted">{e.progres}</div>}
         {e.message && e.statut !== 'ok' && <div className={'warn small ' + (e.statut === 'erreur' ? 'err' : '')}>{e.message}</div>}
         {!!e.abimees && <div className="warn small">{e.abimees} photo{e.abimees > 1 ? 's' : ''} ou document{e.abimees > 1 ? 's' : ''} impossible{e.abimees > 1 ? 's' : ''} à lire. Tes fiches et les autres photos sont bien synchronisées.</div>}
-        <button className="btn block" disabled={!!busy || readonly} onClick={now}><Ic n="refresh" s={18} />Synchroniser maintenant</button>
+        {e.statut === 'cle' && <div>{saisie}<button className="btn block" disabled={!!busy || readonly} onClick={connect}>Valider le nouveau mot de passe</button></div>}
+        <button className="btn block" disabled={!!busy || readonly || e.statut === 'cle'} onClick={now}><Ic n="refresh" s={18} />Synchroniser maintenant</button>
         <button className="btn ghost block" disabled={!!busy} onClick={off}>Se déconnecter sur cet appareil</button>
       </div> : <div className="card">
         <h3>Activer sur cet appareil</h3>
         <ol className="small" style={{ paddingLeft: 20, marginTop: 0 }}>
-          <li>Choisis un <b>mot de passe de synchronisation</b>. Sur ton deuxième appareil, il faudra entrer <b>exactement le même</b>. Le plus simple : le même que celui de l’application.</li>
+          <li>Choisis un <b>mot de passe de synchronisation</b>. Sur ton deuxième appareil, il faudra entrer <b>exactement le même</b>.</li>
           <li>Touche « Se connecter à Google » et choisis ton compte Google. Si Google affiche « application non validée », touche <i>Continuer</i>.</li>
           <li>Le premier appareil envoie ses données ; le second les récupère toutes (les deux se complètent, rien n’est effacé).</li></ol>
-        <T label="Mot de passe de synchronisation" type={show ? 'text' : 'password'} value={pw} onChange={setPw} autoComplete="new-password" />
-        <T label="Confirme" type={show ? 'text' : 'password'} value={pw2} onChange={setPw2} autoComplete="new-password" />
-        <label className="row small" style={{ marginBottom: 12 }}><input type="checkbox" checked={show} onChange={x => setShow(x.target.checked)} style={{ width: 22, height: 22 }} /> Afficher le mot de passe</label>
+        {saisie}
         <div className="warn small" style={{ marginBottom: 10 }}>Note-le bien : sans lui, un nouvel appareil ne pourra pas récupérer les données de Google Drive.</div>
         <button className="btn block" disabled={!!busy || !gg.clientId()} onClick={connect}><Ic n="cloud" s={18} />Se connecter à Google</button>
         {!gg.clientId() && <p className="tiny muted">L’identifiant Google de l’application n’est pas encore réglé (voir « Réglage technique » ci-dessous).</p>}
       </div>}
+      {on && e.statut !== 'cle' && !readonly && <div className="card"><h3>Appareil perdu, ou nouveau mot de passe</h3>
+        {!chg ? <><p className="small muted" style={{ marginTop: 0 }}>Un appareil perdu ne recevra plus rien de nouveau. Il garde ce qu’il avait déjà, protégé par le mot de passe de l’application.</p><button className="btn ghost block" disabled={!!busy} onClick={() => { setChg(true); setErr(''); }}>Changer le mot de passe de synchronisation</button></> : <>
+          <ol className="small" style={{ paddingLeft: 20, marginTop: 0 }}><li>Si l’appareil est perdu ou volé, déconnecte-le d’abord de ton compte Google : <a href="https://myaccount.google.com/device-activity" target="_blank" rel="noopener">voir mes appareils</a>.</li><li>Choisis un nouveau mot de passe de synchronisation.</li><li>Entre ce nouveau mot de passe sur tes autres appareils.</li></ol>
+          {saisie}<div className="row end"><button className="btn ghost" onClick={() => { setChg(false); setPw(''); setPw2(''); setErr(''); }}>Annuler</button><button className="btn" disabled={!!busy} onClick={changer}>Changer</button></div></>}</div>}
       {busy && <div className="warn info" role="status">{busy}</div>}
       {err && <div className="warn err" role="alert">{err}</div>}
       <div className="card"><button className="row sb" style={{ width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', color: 'inherit' }} onClick={() => setTech(!tech)}><b>Réglage technique</b><span aria-hidden="true">{tech ? '▴' : '▾'}</span></button>
@@ -188,6 +216,7 @@ export function Synchro() {
 }
 export function SyncBandeau() {
   const e = useSync(); const { confirm } = useUI(); const [b, setB] = useState(false);
+  if (e.statut === 'cle') return <div className="warn err" style={{ borderRadius: 0, flexWrap: 'wrap' }} role="alert"><div style={{ flex: '1 1 100%' }}>{e.message}</div><button className="btn sm" onClick={() => go('sync')}>Entrer le mot de passe</button></div>;
   if (e.statut !== 'auth' && e.statut !== 'erreur') return null;
   const go2 = async () => { setB(true); try { await sync.synchroniser({ interactif: true }); } catch { /* message affiché */ } setB(false); };
   if (e.suppressions) return <div className="warn err" style={{ borderRadius: 0, flexWrap: 'wrap' }} role="alert"><div style={{ flex: '1 1 100%' }}>{e.message}</div>

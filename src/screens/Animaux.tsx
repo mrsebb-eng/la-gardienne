@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Top, Ic, go, back, replace, T, Sel, Toggle, Seg, Ava, useUI, Badge, Empty, Fab, Img, Sheet, Dot } from '../ui/kit';
 import { animaux, animal, maitres, maitre, nomMaitre, maitreDe, ESPECES, ETIQUETTES, MALADIES, age, couleurLibre, prochesDe, reservations, typeOf, STATUTS, settings, autresContacts, effacerAnimal } from '../lib/store';
-import { get, all, put, putBlob, del, delBlob, getBlob, blobIds } from '../lib/db';
+import { get, all, put, putBlob, del, delBlob, getBlob, blobIds, lireBrouillon, ecrireBrouillon, oublierBrouillon } from '../lib/db';
 import { AvaZoom, PhotoZoom, Recadrage, PuceCodeBarres, type Cadrage } from '../ui/photo';
 import { LIENS, ENTENTES, liensDe, ententesDe, setLien, setEntente, grouperLies, etiquettesPerso, maladiesPerso } from '../lib/relations';
 import { PALETTE, textOn, tooGreen, validHex } from '../lib/colors';
@@ -168,8 +168,8 @@ export function ColorPicker({ value, onChange, selfId }: { value: string; onChan
 const Field2 = ({ label, children }: any) => <label><div className="tiny" style={{ fontWeight: 700 }}>{label}</div>{children}</label>;
 export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
   const ex = id ? animal(id) : null; const { toast } = useUI();
-  const dk = 'brouillon-animal-' + (id || 'new'); const [a, setA] = useState<any>(() => { try { const d = sessionStorage.getItem(dk); if (d) return JSON.parse(d); } catch { /* */ } return ex ? JSON.parse(JSON.stringify(ex)) : { nom: '', espece: 'chien', race: '', sexe: '', naissance: '', sterilise: null, puce: '', couleur: couleurLibre(), galerie: [], temperament: '', etiquettes: [], alimentation: {}, assurance: '', maitres: q.get('m') ? [q.get('m')] : [], sante: { veto: {}, allergies: '', traitements: [], vaccins: [], vermifuges: [] } }; });
-  useEffect(() => { try { sessionStorage.setItem(dk, JSON.stringify(a)); } catch { /* */ } }, [a]);
+  const dk = 'animal-' + (id || 'new'); const [a, setA] = useState<any>(() => { const d = lireBrouillon(dk); if (d) return d; return ex ? JSON.parse(JSON.stringify(ex)) : { nom: '', espece: 'chien', race: '', sexe: '', naissance: '', sterilise: null, puce: '', couleur: couleurLibre(), galerie: [], temperament: '', etiquettes: [], alimentation: {}, assurance: '', maitres: q.get('m') ? [q.get('m')] : [], sante: { veto: {}, allergies: '', traitements: [], vaccins: [], vermifuges: [] } }; });
+  useEffect(() => { ecrireBrouillon(dk, a); }, [a]);
   const [col, setCol] = useState(false); const up = (p: any) => setA((x: any) => ({ ...x, ...p })); const us = (p: any) => up({ sante: { ...a.sante, ...p } });
   const [crop, setCrop] = useState<CropReq>(null); const [nouvelle, setNouvelle] = useState(''); const [gerer, setGerer] = useState(false); const [nouvMal, setNouvMal] = useState(''); const [gererMal, setGererMal] = useState(false);
   const photo = async (capture: boolean) => { try { const [f] = await pick('image/*', false, capture); if (!f) return; setCrop({ blob: await compress(f) }); } catch (e: any) { toast('Photo non chargée : ' + (e?.message || e)); } };
@@ -194,7 +194,7 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
     const ok = new Set(await blobIds()); const cur = ex && animal(ex.id); let fix: any = { galerie: (a.galerie || []).filter((p: string) => ok.has(p)) };
     if (a.photo && !ok.has(a.photo)) fix = { ...fix, photo: cur?.photo || fix.galerie[0], photoOrig: cur?.photoOrig, cadrage: cur?.cadrage };
     const s = await put('animaux', { ...a, ...fix, historique: [...(a.historique || []), ...(ch.length ? [{ date: new Date().toISOString(), champs: ch.join(', ') }] : [])] });
-    try { sessionStorage.removeItem(dk); } catch { /* */ } toast('Fiche enregistrée'); go('animal/' + s.id);
+    oublierBrouillon(dk); toast('Fiche enregistrée'); go('animal/' + s.id);
   };
   const list = (k: 'traitements' | 'vaccins' | 'vermifuges', fields: [string, string, string?][]) => <>{(a.sante[k] || []).map((x: any, i: number) => <div key={i} className="card" style={{ marginBottom: 8, padding: 10 }}>
     <div className={fields.length === 3 ? 'g3' : 'g2'}>{fields.map(([f, l, t]) => <T key={f} label={l} type={t || 'text'} value={x[f]} onChange={(v: string) => us({ [k]: a.sante[k].map((y: any, j: number) => j === i ? { ...y, [f]: v } : y) })} />)}</div>
@@ -232,7 +232,7 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
       <div className="field"><span>Vaccins</span>{list('vaccins', [['nom', 'Vaccin'], ['date', 'Fait le', 'date'], ['echeance', 'Échéance', 'date']])}</div>
       <div className="field"><span>Vermifuges</span>{list('vermifuges', [['nom', 'Produit'], ['date', 'Fait le', 'date'], ['echeance', 'Échéance', 'date']])}</div>
       <div className="field"><span>Carnet de vaccination (photo)</span><div className="row">{a.sante.carnet && <Img id={a.sante.carnet} className="big-photo" />}<button className="btn sm ghost" onClick={async () => { const [f] = await pick('image/*', false, true); if (f) us({ carnet: await putBlob(await compress(f)) }); }}><Ic n="cam" s={18} />Photographier le carnet</button></div></div>
-      <div className="row end" style={{ marginTop: 16 }}><button className="btn ghost" onClick={() => { try { sessionStorage.removeItem(dk); } catch { /* */ } back(); }}>Annuler</button><button className="btn" onClick={save}><Ic n="check" s={20} />Enregistrer</button></div>
+      <div className="row end" style={{ marginTop: 16 }}><button className="btn ghost" onClick={() => { oublierBrouillon(dk); back(); }}>Annuler</button><button className="btn" onClick={save}><Ic n="check" s={20} />Enregistrer</button></div>
     </div>
     {col && <Sheet title="Choix de la couleur" onClose={() => setCol(false)}><p className="small muted" style={{ marginTop: 0 }}>Les couleurs barrées sont déjà prises. La première libre est proposée par défaut.</p><ColorPicker value={a.couleur} selfId={ex?.id} onChange={c => up({ couleur: c })} />
       <button className="btn block" style={{ marginTop: 14 }} onClick={() => setCol(false)}>Valider</button></Sheet>}

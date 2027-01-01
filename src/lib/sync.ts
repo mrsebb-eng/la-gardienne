@@ -3,11 +3,13 @@
 // Tout est chiffré avant l'envoi : une « clé de synchro » AES-GCM, elle-même protégée par le mot de passe de synchro.
 import * as db from './db';
 import * as g from './google';
+import { faible } from './mdp';
+import { NOM, nomFichier, estFichier } from './dossier';
 import { merge, diff, same, type Snap } from './merge';
 import { kek, rand, encBytes, decBytes, b64, unb64, enc, dec, gzip, gunzip, ITER } from './crypto';
 
 const MAIN = 'gardienne-donnees.json', PHOTO = 'gardienne-fichier-', COPIE = 'gardienne-copie-';
-export type Etat = { statut: 'off' | 'ok' | 'encours' | 'auth' | 'erreur' | 'horsligne' | 'lecture'; email?: string; derniere?: string; message?: string; attente?: boolean; progres?: string; suppressions?: { n: number; sur: number }; abimees?: number };
+export type Etat = { statut: 'off' | 'ok' | 'encours' | 'auth' | 'erreur' | 'horsligne' | 'lecture' | 'cle'; email?: string; derniere?: string; message?: string; attente?: boolean; progres?: string; suppressions?: { n: number; sur: number }; abimees?: number; dossier?: string };
 let etat: Etat = { statut: 'off' };
 const subs = new Set<() => void>();
 export const getEtat = () => etat;
@@ -19,10 +21,14 @@ async function sealMain(k: CryptoKey, head: any, s: Snap) {
   const e = await encBytes(k, await gzip(enc.encode(JSON.stringify(s))));
   return JSON.stringify({ ...head, date: new Date().toISOString(), schema: db.SCHEMA, iv: b64(e.iv), ct: b64(e.ct) });
 }
-async function openMain(k: CryptoKey, j: any): Promise<Snap> {
+// Clé de synchro actuelle, puis celles d'avant un changement (elles ouvrent les photos et copies plus anciennes)
+const mesCles = async (cfg: any) => Promise.all([cfg.raw, ...db.all('cles').map(c => unb64(c.k))].map(importKey));
+const essayer = async (ks: CryptoKey[], v: { iv: Uint8Array; ct: Uint8Array }) => { for (let i = 0; ; i++) { try { return { i, u: await decBytes(ks[i], v) }; } catch (e) { if (i >= ks.length - 1) throw e; } } };
+export class CleChangee extends Error { constructor() { super('Le mot de passe de synchronisation a été changé sur un autre appareil. Entre le nouveau pour continuer.'); } }
+async function openMain(ks: CryptoKey[], j: any): Promise<Snap & { vieille: boolean }> {
   if (j.schema > db.SCHEMA) throw new Error("Les données Google Drive viennent d'une version plus récente de l'application : mets cet appareil à jour (Plus › Mettre à jour).");
-  const s = JSON.parse(dec.decode(await gunzip(await decBytes(k, { iv: unb64(j.iv), ct: unb64(j.ct) }))));
-  return { recs: s.recs || {}, tomb: s.tomb || {} };
+  const { i, u } = await essayer(ks, { iv: unb64(j.iv), ct: unb64(j.ct) }); const s = JSON.parse(dec.decode(await gunzip(u)));
+  return { recs: s.recs || {}, tomb: s.tomb || {}, vieille: i > 0 };
 }
 const parse = (u: Uint8Array) => { const j = JSON.parse(dec.decode(u)); if (j.app !== 'la-gardienne-sync') throw new Error('Fichier de synchronisation inconnu.'); return j; };
 
@@ -41,12 +47,22 @@ export async function connecter(motDePasse: string, onStep = (m: string) => {}) 
     const j = parse(await g.download(f.id));
     try { const kk = await kek(motDePasse, unb64(j.salt), j.iter); raw = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(j.w.iv) }, kk, unb64(j.w.ct))); }
     catch { await g.signOut(); throw new Error("Ce mot de passe ne correspond pas à celui choisi sur ton autre appareil lors de la première synchronisation."); }
-  } else raw = rand(32);
+  } else { const r = faible(motDePasse); if (r) { await g.signOut(); throw new Error(r); } raw = rand(32); } // premier appareil : mot de passe solide exigé
+  const avant = await db.getSync(); if (avant && b64(avant.raw) !== b64(raw)) await garderCle(avant.raw);
   const head = f ? undefined : await entete(motDePasse, raw); // gardé sur l'appareil : un premier envoi interrompu peut reprendre
   await db.setSync({ email, raw, head, remoteVersion: undefined, dirty: true });
   g.marquer(true);
   set({ statut: 'ok', email, message: '' });
-  await synchroniser({ force: true, onStep });
+  await db.noter('synchro-on'); await synchroniser({ force: true, onStep });
+}
+const garderCle = (raw: Uint8Array) => { const now = new Date().toISOString(); return db.putRaw('cles', { id: db.uid(), k: b64(raw), created: now, updated: now }); };
+// Nouveau mot de passe de synchro (ou appareil perdu) : nouvelle clé. Les autres appareils, perdus ou non, ne lisent plus rien de nouveau sans ce mot de passe.
+export async function changerCle(motDePasse: string, onStep = (m: string) => {}) {
+  if (db.readonly) throw new db.LectureSeule(); const r = faible(motDePasse); if (r) throw new Error(r);
+  await synchroniser({ force: true, interactif: true, onStep }); if (etat.statut !== 'ok') throw new Error(etat.message || 'La synchronisation doit d’abord aboutir. Réessaie.');
+  const cfg = await db.getSync(); const raw = rand(32); const head = await entete(motDePasse, raw);
+  await garderCle(cfg!.raw); await db.setSync({ raw, head, dirty: true }); await db.noter('cle-synchro');
+  await synchroniser({ force: true, interactif: true, onStep }); // interrompu : repris tout seul à la prochaine synchro
 }
 async function entete(mdp: string, raw: Uint8Array) {
   const salt = rand(16); const kk = await kek(mdp, salt, ITER); const iv = rand(12);
@@ -54,7 +70,7 @@ async function entete(mdp: string, raw: Uint8Array) {
   return { app: 'la-gardienne-sync', v: 1, salt: b64(salt), iter: ITER, w: { iv: b64(iv), ct: b64(ct) } };
 }
 
-export async function deconnecter() { g.marquer(false); await g.signOut(); await db.setSync(null); set({ statut: 'off', email: undefined, derniere: undefined, attente: false, message: '' }); }
+export async function deconnecter() { await db.noter('synchro-off'); g.marquer(false); await g.signOut(); await db.setSync(null); set({ statut: 'off', email: undefined, derniere: undefined, attente: false, message: '' }); }
 
 // --- Synchronisation ---
 let enCours: Promise<void> | null = null, encore = false;
@@ -81,8 +97,11 @@ async function passe({ force = false, interactif = false, accepter = false, onSt
 
     const k = await importKey(cfg.raw);
     const local: Snap = { recs: JSON.parse(JSON.stringify(db.data)), tomb: { ...db.tomb } };
-    let remote: Snap = { recs: {}, tomb: {} }, head: any;
-    if (main) { onStep('Réception des modifications…'); const j = parse(await g.download(main.id)); remote = await openMain(k, j); head = { app: j.app, v: j.v, salt: j.salt, iter: j.iter, w: j.w }; if (!cfg.head) await db.setSync({ head }); }
+    let remote: Snap = { recs: {}, tomb: {} }, head: any, vieille = false;
+    if (main) { onStep('Réception des modifications…'); const j = parse(await g.download(main.id)); 
+      try { const o = await openMain(await mesCles(cfg), j); remote = { recs: o.recs, tomb: o.tomb }; vieille = o.vieille; } catch (e: any) { if (e?.name === 'OperationError' && j.w?.ct !== cfg.head?.w?.ct) throw new CleChangee(); throw e; }
+      head = vieille ? cfg.head : { app: j.app, v: j.v, salt: j.salt, iter: j.iter, w: j.w }; if (!head) throw new CleChangee(); if (!cfg.head) await db.setSync({ head });
+    }
     else {
       const { email } = await g.about(); // mauvais compte choisi dans la fenêtre Google : ne rien envoyer
       if (cfg.email && email && email.toLowerCase() !== cfg.email.toLowerCase()) { g.forgetToken(); throw new Error(`Ce n’est pas le bon compte Google. Choisis ${cfg.email}.`); }
@@ -94,7 +113,7 @@ async function passe({ force = false, interactif = false, accepter = false, onSt
     // Un autre appareil demande d'effacer une grande partie des fiches : on n'applique rien sans l'accord de l'utilisatrice
     const perdues: any = {}; for (const [c, id] of d.del) (perdues[c] ||= {})[id] = 1; const np = db.nbFiches(perdues), nt = db.nbFiches(local.recs);
     if (!accepter && (np >= db.PERTE || (np >= 3 && np >= nt / 4))) { set({ statut: 'erreur', progres: '', suppressions: { n: np, sur: nt }, message: `Ton autre appareil demande de supprimer ${np} fiches sur ${nt} ici (${detail(perdues)}). Rien n’a été supprimé.` }); return; }
-    set({ suppressions: undefined }); if (np) await db.copier('avant').catch(e => console.error(e));
+    set({ suppressions: undefined }); if (accepter && np) await db.noter('acceptees', Object.fromEntries(Object.keys(perdues).map(c => [c, Object.keys(perdues[c]).length]))); if (np) await db.copier('avant').catch(e => console.error(e));
     // Une fiche modifiée ici pendant la réception n'est pas écrasée : elle repassera au tour suivant
     const intacte = (c: string, id: string) => db.data[c]?.[id]?.updated === local.recs[c]?.[id]?.updated;
     for (const [c, r] of d.put) if (intacte(c, r.id) && db.tomb[`${c}/${r.id}`] === local.tomb[`${c}/${r.id}`]) await db.putRaw(c, r);
@@ -104,15 +123,15 @@ async function passe({ force = false, interactif = false, accepter = false, onSt
     // Premier envoi : les fiches partent avant les photos, qui peuvent prendre du temps
     let premier: any = null; if (!main) { onStep('Envoi des fiches…'); premier = await g.create(MAIN, await sealMain(k, head, m)); }
     // 2. Fichiers (photos, PDF, signatures). Un souci ici ne retient jamais les fiches : elles partent, et les photos sont réessayées ensuite.
-    const ph = await fichiers(k, files, m.tomb, onStep);
+    const ph = await fichiers(await mesCles(cfg), files, m.tomb, onStep);
     // 3. Google Drive
     const cible = main || premier; let version = main?.version;
-    if (premier || ph.envoyes || !same(remote, m)) { // photos envoyées : nouvelle version, pour que les autres appareils viennent les chercher
+    if (premier || vieille || ph.envoyes || !same(remote, m)) { // photos envoyées : nouvelle version, pour que les autres appareils viennent les chercher
       onStep('Envoi des modifications…');
       const body = await sealMain(k, head, m);
       version = (await g.update(cible.id, body)).version;
     }
-    try { await copieDuJour(k, head, m, files); } catch (e) { if (e instanceof g.NeedAuth) throw e; console.error('copie Google Drive', e); }
+    try { await copieDuJour(k, head, m, files); await copieVisible(k, head, m); } catch (e) { if (e instanceof g.NeedAuth) throw e; console.error('copie Google Drive', e); }
     if (ph.erreur) { await db.setSync({ dirty: true }); throw new Error(`Les fiches sont envoyées, mais pas toutes les photos. ${ph.erreur.message || ''}`.trim()); }
     const now = new Date().toISOString();
     const reste = gen !== gen0; // modifié pendant la synchro : on repasse
@@ -120,6 +139,7 @@ async function passe({ force = false, interactif = false, accepter = false, onSt
     set({ statut: 'ok', derniere: now, attente: reste, progres: '', message: '' });
   } catch (e: any) {
     if (e instanceof g.NeedAuth) set({ statut: 'auth', message: e.message, progres: '' });
+    else if (e instanceof CleChangee) set({ statut: 'cle', message: e.message, progres: '' });
     else set({ statut: navigator.onLine ? 'erreur' : 'horsligne', message: e?.message || String(e), progres: '' });
     if (interactif || force) throw e;
   }
@@ -137,6 +157,15 @@ async function copieDuJour(k: CryptoKey, head: any, m: Snap, files: g.DFile[]) {
   await g.create(nom, await sealMain(k, head, m), { animaux: n('animaux'), maitres: n('maitres'), resas: n('resas') });
   for (const f of db.enTrop([{ id: '', name: nom }, ...l], x => x.name.slice(COPIE.length, COPIE.length + 10))) await g.remove(f.id);
 }
+// Même copie dans le dossier visible de Google Drive (si elle a accepté l'autorisation)
+async function copieVisible(k: CryptoKey, head: any, m: Snap) {
+  if (!g.dossierPermis()) return set({ dossier: undefined });
+  const id = await g.dossier(NOM); set({ dossier: id }); if (!db.nbFiches(m.recs) || db.chute?.grave) return;
+  const l = (await g.dansDossier(id)).filter(f => estFichier(f.name)).sort((a, b) => b.name.localeCompare(a.name)); const nom = nomFichier();
+  if (l.some(f => f.name === nom)) return;
+  await g.create(nom, await sealMain(k, head, m), undefined, id); for (const f of db.enTrop([{ id: '', name: nom }, ...l], x => x.name)) await g.remove(f.id);
+}
+export async function autoriserDossier() { const c = await db.getSync(); await g.signIn(c?.email, true); await synchroniser({ force: true }); if (!g.dossierPermis()) throw new Error('Autorisation non cochée : le dossier n’a pas été créé.'); }
 // Refuser les suppressions demandées : les fiches gardées ici sont renvoyées partout
 export async function garderMesFiches() { for (const c in db.data) for (const r of Object.values<any>(db.data[c])) await db.put(c, r); set({ suppressions: undefined }); await synchroniser({ force: true, interactif: true }); }
 export type Ancienne = { id: string; rev?: string; date: string; n?: any; taille?: number };
@@ -154,13 +183,13 @@ export async function anciennes(): Promise<Ancienne[]> {
 }
 export async function lireAncienne(a: Ancienne) {
   const cfg = await db.getSync(); const u = a.rev ? await g.downloadVersion(a.id, a.rev) : await g.download(a.id);
-  return (await openMain(await importKey(cfg!.raw), parse(u))).recs;
+  return (await openMain(await mesCles(cfg), parse(u))).recs;
 }
 
 // Fichiers impossibles à déchiffrer : sautés et signalés, jamais effacés
 const abimes = new Set<string>();
-async function fichiers(k: CryptoKey, files: g.DFile[], tomb: Record<string, string>, onStep: (m: string) => void): Promise<{ envoyes: number; erreur?: any }> {
-  let envoyes = 0, ko = 0; try {
+async function fichiers(ks: CryptoKey[], files: g.DFile[], tomb: Record<string, string>, onStep: (m: string) => void): Promise<{ envoyes: number; erreur?: any }> {
+  const k = ks[0]; let envoyes = 0, ko = 0; try {
   const remote = new Map(files.filter(f => f.name.startsWith(PHOTO)).map(f => [f.name.slice(PHOTO.length), f]));
   const local = new Set(await db.blobIds());
   const morts = new Set(Object.keys(tomb).filter(x => x.startsWith('_blob/')).map(x => x.slice(6)));
@@ -175,9 +204,9 @@ async function fichiers(k: CryptoKey, files: g.DFile[], tomb: Record<string, str
     await g.create(PHOTO + id, u, { type: b.type || 'application/octet-stream' }); envoyes++; step();
   }
   for (const id of aRecevoir) {
-    const f = remote.get(id)!; if (abimes.has(f.id)) { ko++; step(); continue; }
+    const f = remote.get(id)!; const marque = f.id + '/' + ks.length; if (abimes.has(marque)) { ko++; step(); continue; }
     const u = await g.download(f.id); let clair: Uint8Array;
-    try { clair = await decBytes(k, { iv: u.subarray(0, 12), ct: u.subarray(12) }); } catch { abimes.add(f.id); ko++; step(); continue; }
+    try { clair = (await essayer(ks, { iv: u.subarray(0, 12), ct: u.subarray(12) })).u; } catch { abimes.add(marque); ko++; step(); continue; }
     await db.putBlobRaw(id, f.appProperties?.type || 'application/octet-stream', clair); step();
   }
   set({ abimees: ko }); return { envoyes };

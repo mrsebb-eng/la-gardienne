@@ -124,4 +124,10 @@ export async function contratPDF(c: any, texte: string, sig: Blob): Promise<File
   const s = await toDataURL(sig); doc.addImage(s, 'PNG', 15, y + 7, 70, 28);
   return new File([doc.output('blob')], `Contrat-${c.signataire.replace(/\s+/g, '-')}-${c.date}.pdf`, { type: 'application/pdf' });
 }
+export async function codePDF(code: string): Promise<File> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' }); doc.setFontSize(18); doc.text('Code de récupération', 15, 25); doc.setFontSize(11);
+  doc.text(doc.splitTextToSize('Application La Gardienne de vos Compagnons. Ce code ouvre l’application si le mot de passe est oublié, sur l’appareil où il a été créé. Range cette feuille chez toi, loin du téléphone, puis efface ce fichier.'.replace(/’/g, "'"), 180), 15, 36);
+  doc.setFont('courier', 'bold'); doc.setFontSize(20); doc.text(code, 15, 66); doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.text(`Créé le ${new Date().toLocaleDateString('fr-BE')}`, 15, 78);
+  return new File([doc.output('blob')], 'Code-de-recuperation.pdf', { type: 'application/pdf' });
+}
 export { JOURS, faceOf, maitre };

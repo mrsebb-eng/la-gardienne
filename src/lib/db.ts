@@ -1,5 +1,6 @@
 // Base locale chiffrée : IndexedDB + AES-GCM. Tout est déchiffré en mémoire après le mot de passe.
-import { kek, newDataKey, wrap, unwrap, encJSON, decJSON, encBytes, decBytes, rand, ITER } from './crypto';
+import { kek, newDataKey, wrap, unwrap, encJSON, encBytes, decBytes, rand, ITER, enc, dec, b64, unb64 } from './crypto';
+import { nouveauCode, normCode } from './mdp';
 export const SCHEMA = 1;
 type Enc = { iv: Uint8Array; ct: Uint8Array };
 let idb: IDBDatabase | null = null;
@@ -89,39 +90,117 @@ export const isReadonly = async () => !!(await metaGet('readonly'));
 export let readonly = false;
 export class LectureSeule extends Error { constructor() { super('Cet appareil est en lecture seule : rien n’a été modifié.'); } }
 const modifiable = () => { if (readonly) throw new LectureSeule(); };
-export async function setReadonly(v: boolean) { readonly = v; await metaSet('readonly', v); notify(); }
+export async function setReadonly(v: boolean) { const avant = readonly; readonly = v; await metaSet('readonly', v); if (v !== avant) await noter(v ? 'lecture-on' : 'lecture-off'); notify(); }
 // Demande au téléphone de ne jamais effacer ces données pour faire de la place. Redemandé à chaque ouverture : un refus au début peut devenir un accord.
 export let persistant: boolean | null = null;
 export async function demanderPersistance() {
   try { const s: any = navigator.storage; persistant = s?.persisted ? (await s.persisted()) || !!(await s.persist()) : null; } catch { persistant = null; }
   notify(); return persistant;
 }
+// --- Clé des fiches, mot de passe et code de récupération ---
+// auth = { salt, iter, w : clé protégée par le mot de passe, rec : la même protégée par le code, anciennes : clés d'avant, protégées par la clé actuelle, refaire }
+type Cle = { salt: Uint8Array; iter: number; w: Enc }; type Auth = Cle & { rec?: Cle & { code: Enc }; anciennes?: Enc[]; refaire?: boolean };
+let anciennes: CryptoKey[] = [];
+export let aCode = false; // un code de récupération existe
+export const canal = typeof document !== 'undefined' && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('gardienne-cle') : null; // prévient les autres fenêtres ouvertes
+async function lireOctets(v: Enc): Promise<Uint8Array> {
+  try { return await decBytes(key!, v); } catch (e) { for (const k of anciennes) { try { return await decBytes(k, v); } catch { /* clé suivante */ } } throw e; }
+}
+const lireJSON = async (v: Enc) => JSON.parse(dec.decode(await lireOctets(v)));
+const proteger = async (secret: string, dk: CryptoKey): Promise<Cle> => { const salt = rand(16); return { salt, iter: ITER, w: await wrap(dk, await kek(secret, salt)) }; };
+const ecrireAuth = async (a: Auth) => { await ecrire(metaSet('auth', a)); await doublerCle(a); aCode = !!a.rec; };
+async function installer(a: Auth, dk: CryptoKey) {
+  const l: CryptoKey[] = []; for (const e of a.anciennes || []) { try { l.push(await crypto.subtle.importKey('raw', await decBytes(dk, e), 'AES-GCM', true, ['encrypt', 'decrypt'])); } catch { /* */ } }
+  key = dk; anciennes = l; aCode = !!a.rec; await doublerCle(a); await loadAll(); await lireBrouillons(); if (a.refaire) rechiffrer().catch(e => console.error('rechiffrement', e));
+}
 export async function createPassword(pw: string) {
   if (await metaGet('auth')) throw new Error('Des données existent déjà sur cet appareil. Ferme l’application et rouvre-la pour entrer ton mot de passe.');
-  const salt = rand(16); const k = await kek(pw, salt); const dk = await newDataKey(); const a = { salt, iter: ITER, w: await wrap(dk, k) };
-  await metaSet('auth', a); await metaSet('schema', SCHEMA); await doublerCle(a);
-  key = dk;
-  await loadAll();
+  const dk = await newDataKey(); const a = await proteger(pw, dk);
+  await metaSet('auth', a); await metaSet('schema', SCHEMA); await installer(a, dk); await noter('creation');
 }
 export async function unlock(pw: string) {
-  const a = await metaGet('auth'); const k = await kek(pw, a.salt, a.iter);
-  try { key = await unwrap(a.w, k); } catch { throw new Error('Mot de passe incorrect'); }
-  await doublerCle(a); await loadAll(); return true;
+  const a: Auth = await metaGet('auth'); const k = await kek(pw, a.salt, a.iter); let dk: CryptoKey;
+  try { dk = await unwrap(a.w, k); } catch { throw new Error('Mot de passe incorrect'); }
+  await installer(a, dk); return true;
+}
+export async function verifier(pw: string) { const a: Auth = await metaGet('auth'); try { await unwrap(a.w, await kek(pw, a.salt, a.iter)); return true; } catch { return false; } }
+// Nouveau mot de passe = nouvelle clé : l'ancien mot de passe, même avec une vieille copie de la clé, n'ouvre plus les fiches.
+async function tourner(a: Auth, pw: string) {
+  const dk = await newDataKey(); const n: Auth = { ...await proteger(pw, dk), refaire: true };
+  n.anciennes = await Promise.all([key!, ...anciennes].map(async k => encBytes(dk, await crypto.subtle.exportKey('raw', k))));
+  if (a.rec) { const code = dec.decode(await lireOctets(a.rec.code)); n.rec = { ...await proteger(code, dk), code: await encBytes(dk, enc.encode(code)) }; }
+  await ecrireAuth(n); anciennes = [key!, ...anciennes]; key = dk; canal?.postMessage(1);
+  Promise.resolve(refaisant).then(rechiffrer).catch(e => console.error('rechiffrement', e)); // en arrière-plan, repris à la prochaine ouverture si interrompu
 }
 export async function changePassword(oldPw: string, pw: string) {
-  const a = await metaGet('auth'); const k = await kek(oldPw, a.salt, a.iter);
-  try { await unwrap(a.w, k); } catch { throw new Error('Ancien mot de passe incorrect'); }
-  const salt = rand(16); const n = { salt, iter: ITER, w: await wrap(key!, await kek(pw, salt)) }; await metaSet('auth', n); await doublerCle(n);
+  if (!(await verifier(oldPw))) throw new Error('Ancien mot de passe incorrect');
+  await tourner(await metaGet('auth'), pw); await noter('mdp');
+}
+export const codePossible = async () => !!(await metaGet('auth'))?.rec;
+export async function creerCode() {
+  const code = nouveauCode(), c = normCode(code); const a: Auth = await metaGet('auth');
+  await ecrireAuth({ ...a, rec: { ...await proteger(c, key!), code: await encBytes(key!, enc.encode(c)) } }); await noter('code'); notify(); return code;
+}
+export async function ouvrirAvecCode(code: string, pw: string) {
+  const a: Auth = await metaGet('auth'); if (!a?.rec) throw new Error('Aucun code de récupération n’a été créé sur cet appareil.'); let dk: CryptoKey;
+  try { dk = await unwrap(a.rec.w, await kek(normCode(code), a.rec.salt, a.rec.iter)); } catch { throw new Error('Code de récupération incorrect.'); }
+  await installer(a, dk); await tourner(a, pw); await noter('code-utilise');
+}
+// Repasse tout ce qui est encore sous une ancienne clé. Les anciennes clés restent gardées (protégées par la nouvelle) : une coupure ne fait rien perdre.
+let refaisant: Promise<void> | null = null;
+export const rechiffrer = (): Promise<void> => refaisant ||= (async () => {
+  const k = key!; const meme = (x: any, y: any) => x?.iv && String(x.iv) === String(y.iv);
+  const neuf = async (v: Enc) => { try { await decBytes(k, v); return null; } catch { /* ancienne clé */ } try { return await encBytes(k, await lireOctets(v)); } catch { return null; } }; // illisible : laissé tel quel
+  for (const st of ['recs', 'blobs']) for (const id of await tx<IDBValidKey[]>(st, 'readonly', s => s.getAllKeys())) {
+    if (key !== k) return; const v = await tx(st, 'readonly', s => s.get(id)); const e = v && await neuf(v); if (!e) continue;
+    await tx(st, 'readwrite', s => { const r = s.get(id); r.onsuccess = () => { if (meme(r.result, v)) s.put({ ...r.result, ...e }, id); }; }); // modifié ou supprimé entre-temps : ne rien écraser
+  }
+  for (const c of await copies()) { const e = await neuf(c.e); if (e) await surCopies('readwrite', s => { const r = s.get(c.id); r.onsuccess = () => { if (r.result) s.put({ ...c, e }, c.id); }; }); }
+  const sy = await metaGet('sync'); if (sy) for (const p of ['k', 'em']) { const e = sy[p] && await neuf(sy[p]); if (e) await tx('meta', 'readwrite', s => { const r = s.get('sync'); r.onsuccess = () => { if (meme(r.result?.[p], sy[p])) s.put({ ...r.result, [p]: e }, 'sync'); }; }); }
+  if (key !== k) return; let fini: any = null; // lecture et écriture ensemble : un mot de passe ou un code changé à cet instant n'est jamais annulé
+  const vu = await metaGet('auth'); await tx('meta', 'readwrite', s => { const r = s.get('auth'); r.onsuccess = () => { if (r.result?.refaire && String(r.result.salt) === String(vu?.salt) && key === k) s.put(fini = { ...r.result, refaire: false }, 'auth'); }; });
+  if (fini) await doublerCle(await metaGet('auth'));
+})().finally(() => { refaisant = null; });
+// --- Journal des actions sensibles : date, appareil, action et nombre de fiches. Jamais de nom. Partagé par la synchro, gardé 12 mois. ---
+export const APPAREILS = ['Téléphone', 'Tablette', 'Autre appareil'];
+export let appareil = APPAREILS[0];
+export async function nommerAppareil(n: string) { appareil = n; await metaSet('appareil', n); notify(); }
+const devine = () => typeof screen !== 'undefined' && Math.min(screen.width, screen.height) >= 600 ? APPAREILS[1] : APPAREILS[0];
+let derniere: { id: string; t: number } | null = null;
+export async function noter(type: string, n: Record<string, number> = {}, texte = '') {
+  if (!key) return;
+  try {
+    const d = derniere && type === 'suppression' && Date.now() - derniere.t < 5000 ? data.actions?.[derniere.id] : null; const now = new Date().toISOString(); // suppressions d'affilée : une seule ligne
+    const som = { ...(d?.n || {}) }; for (const c in n) som[c] = (som[c] || 0) + n[c];
+    const r = { id: d?.id || uid(), created: d?.created || now, updated: now, type, n: som, texte, appareil }; await putRaw('actions', r);
+    derniere = type === 'suppression' ? { id: r.id, t: Date.now() } : null;
+  } catch (e) { console.error('journal', e); }
+}
+export async function purgerJournal(jours = 365) { const lim = new Date(Date.now() - jours * 864e5).toISOString(); for (const a of all('actions')) if (a.updated < lim) { await delRaw('actions', a.id); await addTomb('actions/' + a.id); } }
+const compter = (d: any) => Object.fromEntries(FICHES.map(c => [c, Object.keys(d?.[c] || {}).length]).filter(x => x[1]));
+// --- Brouillons : survivent à un rechargement de la page (appareil photo), chiffrés ---
+const brouillons: Record<string, any> = {}, BR = 'brouillon-'; let filBr: Promise<any> = Promise.resolve();
+export const lireBrouillon = (k: string) => brouillons[k];
+export function ecrireBrouillon(k: string, o: any) {
+  brouillons[k] = o; const cle = key!; // dans l'ordre : la dernière saisie gagne
+  return filBr = filBr.then(async () => { if (brouillons[k] !== o) return; const e = await encJSON(cle, o); if (brouillons[k] === o) sessionStorage.setItem(BR + k, JSON.stringify({ iv: b64(e.iv), ct: b64(e.ct) })); }).catch(() => { /* pas de place : brouillon en mémoire seulement */ });
+}
+export function oublierBrouillon(k: string) { delete brouillons[k]; try { sessionStorage.removeItem(BR + k); } catch { /* */ } }
+async function lireBrouillons() {
+  if (typeof sessionStorage === 'undefined') return;
+  for (const c of Object.keys(sessionStorage).filter(x => x.startsWith(BR))) {
+    try { const j = JSON.parse(sessionStorage.getItem(c)!); const k = c.slice(BR.length); if (j.ct) brouillons[k] = await lireJSON({ iv: unb64(j.iv), ct: unb64(j.ct) }); else await ecrireBrouillon(k, j); } catch { sessionStorage.removeItem(c); } // ancien brouillon en clair : chiffré
+  }
 }
 export const lock = () => { key = null; for (const c in data) delete data[c]; };
 export let illisibles = 0; // fiches abîmées, ignorées au chargement
 async function loadAll() {
   readonly = !!(await metaGet('readonly'));
-  tomb = (await metaGet('tomb')) || {};
+  tomb = (await metaGet('tomb')) || {}; appareil = (await metaGet('appareil')) || devine();
   const lu: typeof data = {}; let ko = 0;
   for (const [k, v] of await allEntries('recs')) {
     const i = k.indexOf('/'); const c = k.slice(0, i); const id = k.slice(i + 1);
-    try { (lu[c] ||= {})[id] = await decJSON(key!, v as Enc); } catch { ko++; } // laissée en place, jamais effacée
+    try { (lu[c] ||= {})[id] = await lireJSON(v as Enc); } catch { ko++; } // laissée en place, jamais effacée
   }
   illisibles = ko; for (const c in data) delete data[c]; Object.assign(data, lu);
   notify();
@@ -145,7 +224,7 @@ export async function putRaw(c: string, rec: any, silent = true) {
 export async function del(c: string, id: string) {
   modifiable();
   if (data[c]) delete data[c][id]; notify(); await tx('recs', 'readwrite', s => { s.delete(`${c}/${id}`); });
-  await addTomb(`${c}/${id}`); changed();
+  await addTomb(`${c}/${id}`); if (FICHES.includes(c)) await noter('suppression', { [c]: 1 }); changed();
 }
 export async function delRaw(c: string, id: string) { if (data[c]) delete data[c][id]; notify(); await tx('recs', 'readwrite', s => { s.delete(`${c}/${id}`); }); }
 export async function setTomb(t: Record<string, string>) { tomb = t; await metaSet('tomb', tomb); }
@@ -157,30 +236,33 @@ export async function putBlob(b: Blob, id = uid()) {
   urlCache[id] = URL.createObjectURL(b); changed(); return id;
 }
 export const blobIds = async () => (await allEntries('blobs')).map(([k]) => k);
-export async function getBlobBytes(id: string) { const v = await tx('blobs', 'readonly', s => s.get(id)); return v ? { type: v.type as string, bytes: await decBytes(key!, v) } : null; }
+export async function getBlobBytes(id: string) { const v = await tx('blobs', 'readonly', s => s.get(id)); return v ? { type: v.type as string, bytes: await lireOctets(v) } : null; }
 export async function putBlobRaw(id: string, type: string, bytes: Uint8Array) { const e = await encBytes(key!, bytes); await tx('blobs', 'readwrite', s => { s.put({ ...e, type }, id); }); notify(); }
 export async function delBlobRaw(id: string) { delete urlCache[id]; await tx('blobs', 'readwrite', s => { s.delete(id); }); }
 export async function getBlob(id: string): Promise<Blob | null> {
   const v = await tx('blobs', 'readonly', s => s.get(id)); if (!v) return null;
-  return new Blob([await decBytes(key!, v)], { type: v.type });
+  return new Blob([await lireOctets(v) as any], { type: v.type });
 }
 export async function blobURL(id?: string) { if (!id) return ''; if (urlCache[id]) return urlCache[id]; const b = await getBlob(id); return b ? (urlCache[id] = URL.createObjectURL(b)) : ''; }
 export async function delBlob(id?: string) { if (!id) return; modifiable(); delete urlCache[id]; await tx('blobs', 'readwrite', s => { s.delete(id); }); await addTomb('_blob/' + id); changed(); }
 // Réglages de synchronisation : la clé de synchro est stockée chiffrée par la clé de l'appareil
 export async function getSync(): Promise<{ email: string; raw: Uint8Array; remoteVersion?: string; last?: string; dirty?: boolean; head?: any } | null> {
   const v = await metaGet('sync'); if (!v || !key) return null;
-  return { ...v, raw: await decBytes(key, v.k) };
+  return { ...v, email: v.em ? await lireJSON(v.em) : v.email || '', raw: await lireOctets(v.k) };
 }
 export async function setSync(p: { email?: string; raw?: Uint8Array; remoteVersion?: string; last?: string; dirty?: boolean; head?: any } | null) {
   if (!p) return metaSet('sync', null);
-  const cur = (await metaGet('sync')) || {}; const { raw, ...rest } = p;
-  await metaSet('sync', { ...cur, ...rest, ...(raw ? { k: await encBytes(key!, raw) } : {}) });
+  const cur = (await metaGet('sync')) || {}; const { raw, email, ...rest } = p; const em = email ?? cur.email; delete cur.email; // adresse chiffrée, y compris celle notée en clair par les versions d'avant
+  await metaSet('sync', { ...cur, ...rest, ...(em ? { em: await encJSON(key!, em) } : {}), ...(raw ? { k: await encBytes(key!, raw) } : {}) });
 }
+// Dossier visible du téléphone, et de quoi fabriquer un fichier lisible avec le mot de passe de l'appli
+export const getDossier = () => metaGet('dossier'); export const setDossier = (d: any) => metaSet('dossier', d);
+export async function pourFichier() { if (!key) throw new Error('Application verrouillée.'); return { cle: key, auth: await metaGet('auth') }; }
 export const syncConfigured = async () => !!(await metaGet('sync'));
 // Sauvegarde : tout en clair (déchiffré) pour réchiffrage par le mot de passe d'export
 export async function dumpAll() {
   const blobs: Record<string, { type: string; bytes: Uint8Array }> = {};
-  for (const [id, v] of await allEntries('blobs')) blobs[id] = { type: v.type, bytes: await decBytes(key!, v) };
+  for (const [id, v] of await allEntries('blobs')) blobs[id] = { type: v.type, bytes: await lireOctets(v) };
   return { schema: SCHEMA, data: JSON.parse(JSON.stringify(data)), blobs };
 }
 export const PERTE = 5; // nombre de fiches disparues à partir duquel on demande confirmation
@@ -191,7 +273,7 @@ export const nbFiches = (d: Etat['data']) => FICHES.reduce((n, c) => n + Object.
 // Sans « blobs » (copie automatique), les photos présentes sont gardées.
 export async function replaceAll(d0: Etat) {
   modifiable();
-  const d = renommerPhotos(d0);
+  const d = renommerPhotos(d0); for (const c of ['cles', 'actions']) if (data[c]) d.data = { ...d.data, [c]: { ...d.data[c], ...data[c] } }; // anciennes clés de synchro et journal : jamais perdus
   if (!nbFiches(d.data) && nbFiches(data)) throw new Error('Cette sauvegarde est vide : tes données actuelles sont gardées.');
   const now = new Date().toISOString(); const t = { ...tomb };
   for (const c in data) for (const id in data[c]) if (!d.data[c]?.[id]) t[`${c}/${id}`] = now; // supprimé aussi sur les autres appareils
@@ -225,15 +307,10 @@ export async function completer(d0: Etat) {
   await ecrire(multi(['recs', 'blobs', 'meta'], 'readwrite', x => { for (const [k, v] of recs) x.objectStore('recs').put(v, k); for (const [k, v] of blobs) x.objectStore('blobs').put(v, k); x.objectStore('meta').put(t, 'tomb'); }));
   await loadAll(); changed(); return recs.length;
 }
-// --- Copies automatiques (une par jour ; gardées : les 7 dernières, puis une par semaine sur 4 semaines) : base séparée, chiffrées par la même clé, sans les photos ---
-const JOURS = 7, SEMAINES = 4, AVANT = 3;
+// --- Copies automatiques (une par jour, les 15 dernières gardées) : base séparée, chiffrées par la même clé, sans les photos ---
+const JOURS = 15, AVANT = 3;
 // Copies à effacer parmi une liste datée
-export function enTrop<T>(l: T[], date: (x: T) => string): T[] {
-  const sem = new Set<number>();
-  return [...l].sort((a, b) => date(b).localeCompare(date(a))).slice(JOURS).filter(x => {
-    const s = Math.floor(Date.parse(date(x).slice(0, 10)) / 6048e5); if (sem.has(s) || sem.size >= SEMAINES) return true; sem.add(s); return false;
-  });
-}
+export const enTrop = <T>(l: T[], date: (x: T) => string): T[] => [...l].sort((a, b) => date(b).localeCompare(date(a))).slice(JOURS);
 async function baseCopies(): Promise<IDBDatabase> {
   const f = await factory();
   return new Promise((ok, ko) => { const r = f.open('gardienne-copies', 1); r.onupgradeneeded = () => { r.result.createObjectStore('copies'); }; r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
@@ -265,7 +342,7 @@ export async function copier(motif = 'auto', accepter = false) {
 }
 export async function lireCopie(id: string) {
   const c = (await copies()).find(x => x.id === id); if (!c) throw new Error('Copie introuvable.');
-  try { return await decJSON(key!, c.e); } catch { throw new Error('Cette copie ne peut pas être lue avec ce mot de passe. Cherche plutôt dans Google Drive : Plus › Sauvegarde.'); }
+  try { return await lireJSON(c.e); } catch { throw new Error('Cette copie ne peut pas être lue avec ce mot de passe. Cherche plutôt dans Google Drive : Plus › Sauvegarde.'); }
 }
 // Ce qui a été supprimé, quand et comment. Aucun nom : peut être envoyé sans risque.
 export function diagnostic() {
@@ -279,6 +356,7 @@ export function diagnostic() {
     const l = Object.values(x).flatMap(s => [...s]); const bloc = l.length > 2 && new Set(l.map(v => v.split('|')[1])).size === 1;
     o.push(`- ${m} : ${Object.entries(x).map(([c, s]) => `${s.size} ${LIB[c]}`).join(', ')}${bloc ? ' (d’un seul coup : import d’un fichier ou retour à une copie)' : ' (une par une)'}`);
   }
+  const act = all('actions').sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 15); if (act.length) o.push('Dernières actions :', ...act.map(a => '- ' + ligneAction(a)));
   if (illisibles) o.push(`Éléments illisibles : ${illisibles}`);
   return o.join('\n');
 }
@@ -292,6 +370,10 @@ export async function restaurer(d: Etat['data'], tout = false) {
     await ecrire(multi(['recs', 'meta'], 'readwrite', x => { for (const [k, v] of recs) x.objectStore('recs').put(v, k); x.objectStore('meta').put(t, 'tomb'); }));
     await loadAll(); changed();
   }
-  chute = null; notify(); return n;
+  await noter('restauration', tout ? compter(d) : {}, tout ? 'tout remis' : `${n} éléments récupérés`); chute = null; notify(); return n;
 }
 export const unlocked = () => !!key;
+const ACTIONS: Record<string, string> = { creation: 'Application créée', suppression: 'Suppression', import: 'Import d’un fichier', export: 'Export', restauration: 'Retour à une copie', mdp: 'Mot de passe changé', code: 'Code de récupération créé', 'code-utilise': 'Ouverture avec le code de récupération', 'synchro-on': 'Synchronisation activée', 'synchro-off': 'Synchronisation arrêtée', 'cle-synchro': 'Nouvelle clé de synchronisation', acceptees: 'Suppressions d’un autre appareil acceptées', 'lecture-on': 'Lecture seule activée', 'lecture-off': 'Lecture seule arrêtée' };
+const NOMS: Record<string, string> = { animaux: 'animaux', maitres: 'maîtres', resas: 'réservations', decomptes: 'décomptes', paiements: 'paiements', depenses: 'dépenses', journal: 'entrées de journal' };
+export const libelleAction = (a: any) => ({ titre: ACTIONS[a.type] || a.type, detail: [a.texte, Object.entries(a.n || {}).map(([c, n]) => `${NOMS[c] || c} : ${n}`).join(', ')].filter(Boolean).join(' · ') });
+export const ligneAction = (a: any) => { const l = libelleAction(a), d = new Date(a.updated); return `${jour(d)} ${d.toTimeString().slice(0, 5)} · ${a.appareil} · ${l.titre}${l.detail ? ' · ' + l.detail : ''}`; };
