@@ -6,8 +6,8 @@ import * as g from './google';
 import { merge, diff, same, type Snap } from './merge';
 import { kek, rand, encBytes, decBytes, b64, unb64, enc, dec, gzip, gunzip, ITER } from './crypto';
 
-const MAIN = 'gardienne-donnees.json', PHOTO = 'gardienne-fichier-', COPIE = 'gardienne-copie-', NB_COPIES = 3;
-export type Etat = { statut: 'off' | 'ok' | 'encours' | 'auth' | 'erreur' | 'horsligne'; email?: string; derniere?: string; message?: string; attente?: boolean; progres?: string; suppressions?: { n: number; sur: number } };
+const MAIN = 'gardienne-donnees.json', PHOTO = 'gardienne-fichier-', COPIE = 'gardienne-copie-';
+export type Etat = { statut: 'off' | 'ok' | 'encours' | 'auth' | 'erreur' | 'horsligne' | 'lecture'; email?: string; derniere?: string; message?: string; attente?: boolean; progres?: string; suppressions?: { n: number; sur: number }; abimees?: number };
 let etat: Etat = { statut: 'off' };
 const subs = new Set<() => void>();
 export const getEtat = () => etat;
@@ -30,6 +30,7 @@ const parse = (u: Uint8Array) => { const j = JSON.parse(dec.decode(u)); if (j.ap
 // À appeler depuis le toucher d'un bouton (la fenêtre Google s'ouvre aussitôt).
 export async function connecter(motDePasse: string, onStep = (m: string) => {}) {
   if (motDePasse.length < 8) throw new Error('Mot de passe de synchronisation : 8 caractères au minimum.');
+  if (db.readonly) throw new db.LectureSeule();
   onStep('Connexion à Google…');
   await g.signIn(undefined, true);
   onStep('Recherche de tes données sur Google Drive…');
@@ -70,6 +71,7 @@ async function passe({ force = false, interactif = false, accepter = false, onSt
   if (!db.unlocked()) return;
   const cfg = await db.getSync(); if (!cfg) return set({ statut: 'off' });
   set({ email: cfg.email, derniere: cfg.last, attente: !!cfg.dirty });
+  if (db.readonly) return set({ statut: 'lecture', progres: '', message: 'Cet appareil est en lecture seule : il ne reçoit et n’envoie plus rien.' });
   if (!navigator.onLine) return set({ statut: 'horsligne' });
   try {
     if (!g.hasToken()) { if (!interactif) return set({ statut: 'auth' }); onStep('Connexion à Google…'); await g.signIn(cfg.email); }
@@ -91,7 +93,7 @@ async function passe({ force = false, interactif = false, accepter = false, onSt
     const d = diff(local, m);
     // Un autre appareil demande d'effacer une grande partie des fiches : on n'applique rien sans l'accord de l'utilisatrice
     const perdues: any = {}; for (const [c, id] of d.del) (perdues[c] ||= {})[id] = 1; const np = db.nbFiches(perdues), nt = db.nbFiches(local.recs);
-    if (!accepter && np >= 3 && np >= nt / 4) { set({ statut: 'erreur', progres: '', suppressions: { n: np, sur: nt }, message: `Ton autre appareil demande de supprimer ${np} fiches sur ${nt} ici. Rien n’a été supprimé.` }); return; }
+    if (!accepter && (np >= db.PERTE || (np >= 3 && np >= nt / 4))) { set({ statut: 'erreur', progres: '', suppressions: { n: np, sur: nt }, message: `Ton autre appareil demande de supprimer ${np} fiches sur ${nt} ici (${detail(perdues)}). Rien n’a été supprimé.` }); return; }
     set({ suppressions: undefined }); if (np) await db.copier('avant').catch(e => console.error(e));
     // Une fiche modifiée ici pendant la réception n'est pas écrasée : elle repassera au tour suivant
     const intacte = (c: string, id: string) => db.data[c]?.[id]?.updated === local.recs[c]?.[id]?.updated;
@@ -101,16 +103,17 @@ async function passe({ force = false, interactif = false, accepter = false, onSt
     await db.setTomb({ ...m.tomb, ...nouvelles });
     // Premier envoi : les fiches partent avant les photos, qui peuvent prendre du temps
     let premier: any = null; if (!main) { onStep('Envoi des fiches…'); premier = await g.create(MAIN, await sealMain(k, head, m)); }
-    // 2. Fichiers (photos, PDF, signatures)
-    await fichiers(k, files, m.tomb, onStep);
+    // 2. Fichiers (photos, PDF, signatures). Un souci ici ne retient jamais les fiches : elles partent, et les photos sont réessayées ensuite.
+    const ph = await fichiers(k, files, m.tomb, onStep);
     // 3. Google Drive
     const cible = main || premier; let version = main?.version;
-    if (premier || !same(remote, m)) {
+    if (premier || ph.envoyes || !same(remote, m)) { // photos envoyées : nouvelle version, pour que les autres appareils viennent les chercher
       onStep('Envoi des modifications…');
       const body = await sealMain(k, head, m);
       version = (await g.update(cible.id, body)).version;
     }
     try { await copieDuJour(k, head, m, files); } catch (e) { if (e instanceof g.NeedAuth) throw e; console.error('copie Google Drive', e); }
+    if (ph.erreur) { await db.setSync({ dirty: true }); throw new Error(`Les fiches sont envoyées, mais pas toutes les photos. ${ph.erreur.message || ''}`.trim()); }
     const now = new Date().toISOString();
     const reste = gen !== gen0; // modifié pendant la synchro : on repasse
     await db.setSync({ remoteVersion: version, last: now, dirty: reste }); if (reste) encore = true;
@@ -122,14 +125,17 @@ async function passe({ force = false, interactif = false, accepter = false, onSt
   }
 }
 
-// Une copie datée par jour dans Google Drive, 3 gardées. Suspendue si beaucoup de fiches viennent de disparaître.
+const LIB: Record<string, string> = { animaux: 'animaux', maitres: 'maîtres', resas: 'réservations', decomptes: 'décomptes', paiements: 'paiements', depenses: 'dépenses', journal: 'journal' };
+const detail = (r: any) => Object.keys(LIB).filter(c => r[c]).map(c => `${LIB[c]} : ${Object.keys(r[c]).length}`).join(', ');
+
+// Une copie datée par jour dans Google Drive, gardées comme sur l'appareil (db.enTrop). Suspendue si beaucoup de fiches viennent de disparaître.
 async function copieDuJour(k: CryptoKey, head: any, m: Snap, files: g.DFile[]) {
-  const total = db.nbFiches(m.recs); if (!total || db.chute) return;
+  const total = db.nbFiches(m.recs); if (!total || db.chute?.grave) return;
   const l = files.filter(f => f.name.startsWith(COPIE)).sort((a, b) => b.name.localeCompare(a.name)); const nom = COPIE + db.jour() + '.json';
   if (l.some(f => f.name === nom)) return;
   const n = (c: string) => String(Object.keys(m.recs[c] || {}).length);
   await g.create(nom, await sealMain(k, head, m), { animaux: n('animaux'), maitres: n('maitres'), resas: n('resas') });
-  for (const f of l.slice(NB_COPIES - 1)) await g.remove(f.id);
+  for (const f of db.enTrop([{ id: '', name: nom }, ...l], x => x.name.slice(COPIE.length, COPIE.length + 10))) await g.remove(f.id);
 }
 // Refuser les suppressions demandées : les fiches gardées ici sont renvoyées partout
 export async function garderMesFiches() { for (const c in db.data) for (const r of Object.values<any>(db.data[c])) await db.put(c, r); set({ suppressions: undefined }); await synchroniser({ force: true, interactif: true }); }
@@ -151,7 +157,10 @@ export async function lireAncienne(a: Ancienne) {
   return (await openMain(await importKey(cfg!.raw), parse(u))).recs;
 }
 
-async function fichiers(k: CryptoKey, files: g.DFile[], tomb: Record<string, string>, onStep: (m: string) => void) {
+// Fichiers impossibles à déchiffrer : sautés et signalés, jamais effacés
+const abimes = new Set<string>();
+async function fichiers(k: CryptoKey, files: g.DFile[], tomb: Record<string, string>, onStep: (m: string) => void): Promise<{ envoyes: number; erreur?: any }> {
+  let envoyes = 0, ko = 0; try {
   const remote = new Map(files.filter(f => f.name.startsWith(PHOTO)).map(f => [f.name.slice(PHOTO.length), f]));
   const local = new Set(await db.blobIds());
   const morts = new Set(Object.keys(tomb).filter(x => x.startsWith('_blob/')).map(x => x.slice(6)));
@@ -161,14 +170,18 @@ async function fichiers(k: CryptoKey, files: g.DFile[], tomb: Record<string, str
   let n = 0; const tot = aEnvoyer.length + aRecevoir.length;
   const step = () => { n++; set({ progres: `Photos et documents : ${n} / ${tot}` }); onStep(`Photos et documents : ${n} / ${tot}`); };
   for (const id of aEnvoyer) {
-    const b = await db.getBlobBytes(id); if (!b) continue;
+    let b; try { b = await db.getBlobBytes(id); } catch (e: any) { if (e?.name !== 'OperationError') throw e; ko++; step(); continue; } if (!b) continue;
     const e = await encBytes(k, b.bytes); const u = new Uint8Array(12 + e.ct.length); u.set(e.iv); u.set(e.ct, 12);
-    await g.create(PHOTO + id, u, { type: b.type || 'application/octet-stream' }); step();
+    await g.create(PHOTO + id, u, { type: b.type || 'application/octet-stream' }); envoyes++; step();
   }
   for (const id of aRecevoir) {
-    const f = remote.get(id)!; const u = await g.download(f.id);
-    await db.putBlobRaw(id, f.appProperties?.type || 'application/octet-stream', await decBytes(k, { iv: u.subarray(0, 12), ct: u.subarray(12) })); step();
+    const f = remote.get(id)!; if (abimes.has(f.id)) { ko++; step(); continue; }
+    const u = await g.download(f.id); let clair: Uint8Array;
+    try { clair = await decBytes(k, { iv: u.subarray(0, 12), ct: u.subarray(12) }); } catch { abimes.add(f.id); ko++; step(); continue; }
+    await db.putBlobRaw(id, f.appProperties?.type || 'application/octet-stream', clair); step();
   }
+  set({ abimees: ko }); return { envoyes };
+  } catch (e) { if (e instanceof g.NeedAuth) throw e; console.error('photos', e); return { envoyes, erreur: e }; }
 }
 
 // --- Déclencheurs automatiques ---

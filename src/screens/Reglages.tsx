@@ -21,7 +21,7 @@ const M: [string, string, string, string][] = [
 export function Plus() {
   return <><Top title="Plus" />
     <div className="pad stack page" style={{ maxWidth: 760 }}><div className="list">{M.map(([k, i, l, s]) => <button key={k} className="item" onClick={() => go(k)}><span className="ava" style={{ '--c': 'var(--we)', width: 42, height: 42, color: 'var(--vert)', boxShadow: 'none' } as any}><Ic n={i} /></span><div className="b"><b>{l}</b><small>{s}</small></div><Ic n="right" s={18} /></button>)}</div>
-      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.14.0 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
+      <MajButton /><p className="tiny muted" style={{ textAlign: 'center' }}>La Gardienne de vos Compagnons · version 1.14.1 · données chiffrées, stockées sur cet appareil (et dans ton Google Drive si la synchronisation est activée).<br />Illustrations d’animaux : Fluent Emoji (Microsoft, licence MIT).</p></div></>;
 }
 const EVTS: [string, string][] = [['arrivee', 'Arrivée'], ['depart', 'Départ'], ['creneau', 'Début de promenade, déplacement ou rencontre'], ['acompte', 'Échéance d’acompte'], ['vaccin', 'Vaccin / vermifuge'], ['medicament', 'Médicament']];
 function RuleEditor({ r, onClose }: { r: any; onClose: () => void }) {
@@ -122,7 +122,7 @@ export function Sauvegarde() {
           <div className="small"><b>{imp.f.name}</b> ({Math.round(imp.f.size / 1024)} Ko)</div><T label="Mot de passe du fichier" type="password" value={imp.pw} onChange={(v: string) => setImp({ ...imp, pw: v })} />
           <Toggle label="Tout remplacer" sub="Supprime ce qui n’est pas dans le fichier" value={rempl} onChange={setRempl} />
           <div className="row end"><button className="btn ghost" onClick={() => setImp(null)}>Annuler</button><button className="btn" disabled={!!busy} onClick={doImport}>Importer</button></div></>}</div>
-      <div className="card"><h3><Ic n="clock" s={20} />Copies automatiques</h3><p className="small muted" style={{ marginTop: 0 }}>Une copie des fiches est faite chaque jour où tu ouvres l’application, sans les photos. Les 3 dernières sont gardées : la 4e remplace la 1re. Si beaucoup de fiches disparaissent, les bonnes copies ne sont plus remplacées.</p>
+      <div className="card"><h3><Ic n="clock" s={20} />Copies automatiques</h3><p className="small muted" style={{ marginTop: 0 }}>Une copie des fiches est faite chaque jour où tu ouvres l’application, sans les photos. Sont gardées : les 7 dernières, puis une par semaine pendant 4 semaines. Dès que 5 fiches disparaissent, l’application te prévient.</p>
         {cop.length ? <div className="list">{cop.map(c => ligne(c.id, c.date, c.n, c.motif === 'avant' ? ' · avant un changement' : '', () => lireCopie(c.id)))}</div> : <p className="small muted">Aucune copie pour l’instant.</p>}
         <div className="sec">Dans Google Drive</div><p className="small muted" style={{ marginTop: 0 }}>Même principe si la synchronisation est active : ces copies survivent à la perte du téléphone.</p>
         {anc ? (anc.length ? <div className="list">{anc.map(a => ligne(a.id + (a.rev || ''), a.date, a.n, '', () => sync.lireAncienne(a), a.taille))}</div> : <p className="small muted">Aucune ancienne version trouvée.</p>) : <button className="btn ghost block" disabled={!!busy} onClick={async () => { setBusy('Recherche dans Google Drive…'); try { setAnc(await sync.anciennes()); } catch (e: any) { toast(e.message); } setBusy(''); }}><Ic n="cloud" s={18} />Chercher dans Google Drive</button>}
@@ -139,7 +139,7 @@ export { typeOf, fr };
 // --- Synchronisation Google Drive ---
 export const useSync = () => useSyncExternalStore(sync.subscribe, sync.getEtat);
 const quand = (d?: string) => d ? new Date(d).toLocaleString('fr-BE', { dateStyle: 'long', timeStyle: 'short' }) : 'Jamais';
-const LIB: Record<string, [string, string]> = { ok: ['ok', 'À jour'], encours: ['info', 'En cours…'], auth: ['att', 'Reconnexion Google'], erreur: ['err', 'Erreur'], horsligne: ['mute', 'Hors connexion'], off: ['mute', 'Désactivée'] };
+const LIB: Record<string, [string, string]> = { ok: ['ok', 'À jour'], encours: ['info', 'En cours…'], auth: ['att', 'Reconnexion Google'], erreur: ['err', 'Erreur'], horsligne: ['mute', 'Hors connexion'], lecture: ['mute', 'En pause'], off: ['mute', 'Désactivée'] };
 export function Synchro() {
   const e = useSync(); const { toast, confirm } = useUI();
   const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [show, setShow] = useState(false), [busy, setBusy] = useState(''), [err, setErr] = useState('');
@@ -162,7 +162,8 @@ export function Synchro() {
         {e.attente && e.statut !== 'encours' && <div className="warn info small">Des modifications de cet appareil attendent d’être envoyées.</div>}
         {e.progres && <div className="small muted">{e.progres}</div>}
         {e.message && e.statut !== 'ok' && <div className={'warn small ' + (e.statut === 'erreur' ? 'err' : '')}>{e.message}</div>}
-        <button className="btn block" disabled={!!busy} onClick={now}><Ic n="refresh" s={18} />Synchroniser maintenant</button>
+        {!!e.abimees && <div className="warn small">{e.abimees} photo{e.abimees > 1 ? 's' : ''} ou document{e.abimees > 1 ? 's' : ''} impossible{e.abimees > 1 ? 's' : ''} à lire. Tes fiches et les autres photos sont bien synchronisées.</div>}
+        <button className="btn block" disabled={!!busy || readonly} onClick={now}><Ic n="refresh" s={18} />Synchroniser maintenant</button>
         <button className="btn ghost block" disabled={!!busy} onClick={off}>Se déconnecter sur cet appareil</button>
       </div> : <div className="card">
         <h3>Activer sur cet appareil</h3>

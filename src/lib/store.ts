@@ -185,7 +185,7 @@ export function attentesDisponibles() {
     return days.every(d => presents(d).length + (w.animaux?.length || 1) <= s.seuilCapacite) && mouvements(w.debut).length < s.maxMouvements;
   });
 }
-export async function archiveAttentes() { const t = today(); for (const w of all('attente')) if (w.statut === 'attente' && (w.fin || w.debut) < t) await put('attente', { ...w, statut: 'archivee' }); }
+export async function archiveAttentes() { if (db.readonly) return; const t = today(); for (const w of all('attente')) if (w.statut === 'attente' && (w.fin || w.debut) < t) await put('attente', { ...w, statut: 'archivee' }); }
 // Promenades récurrentes
 export function recurrences(debut: string, jusqua: string, tousLes = 7) { const o: string[] = []; for (let d = debut; d <= jusqua; d = addDays(d, tousLes)) o.push(d); return o; }
 // Suppression RGPD

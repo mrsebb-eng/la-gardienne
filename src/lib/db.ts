@@ -70,9 +70,25 @@ export let tomb: Record<string, string> = {};
 async function addTomb(k: string) { tomb[k] = new Date().toISOString(); await metaSet('tomb', tomb); }
 export const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
-export const hasPassword = async () => !!(await metaGet('auth'));
+// Double de la clé chiffrée, dans une base à part : si l'original disparaît, les fiches restent lisibles avec le mot de passe
+async function surCle<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+  const f = await factory();
+  const d = await new Promise<IDBDatabase>((ok, ko) => { const r = f.open('gardienne-cle', 1); r.onupgradeneeded = () => { r.result.createObjectStore('cle'); }; r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+  try { return await new Promise<T>((ok, ko) => { const t = d.transaction('cle', mode); const r = fn(t.objectStore('cle')); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => ko(t.error); }); } finally { d.close(); }
+}
+const doublerCle = async (a: any) => { try { await surCle('readwrite', s => s.put(a, 'auth')); } catch (e) { console.error('double de la clé', e); } };
+export class CleManquante extends Error { constructor() { super('Des fiches existent sur cet appareil, mais la clé qui les ouvre a disparu.'); } }
+export async function hasPassword() {
+  if (await metaGet('auth')) return true;
+  let a: any = null; try { a = await surCle('readonly', s => s.get('auth')); } catch (e) { console.error('double de la clé', e); }
+  if (a) { await metaSet('auth', a); return true; }
+  if (await tx<number>('recs', 'readonly', s => s.count())) throw new CleManquante(); // surtout pas « nouvelle appli »
+  return false;
+}
 export const isReadonly = async () => !!(await metaGet('readonly'));
 export let readonly = false;
+export class LectureSeule extends Error { constructor() { super('Cet appareil est en lecture seule : rien n’a été modifié.'); } }
+const modifiable = () => { if (readonly) throw new LectureSeule(); };
 export async function setReadonly(v: boolean) { readonly = v; await metaSet('readonly', v); notify(); }
 // Demande au téléphone de ne jamais effacer ces données pour faire de la place. Redemandé à chaque ouverture : un refus au début peut devenir un accord.
 export let persistant: boolean | null = null;
@@ -81,21 +97,21 @@ export async function demanderPersistance() {
   notify(); return persistant;
 }
 export async function createPassword(pw: string) {
-  if (await hasPassword()) throw new Error('Des données existent déjà sur cet appareil. Ferme l’application et rouvre-la pour entrer ton mot de passe.');
-  const salt = rand(16); const k = await kek(pw, salt); const dk = await newDataKey();
-  await metaSet('auth', { salt, iter: ITER, w: await wrap(dk, k) }); await metaSet('schema', SCHEMA);
+  if (await metaGet('auth')) throw new Error('Des données existent déjà sur cet appareil. Ferme l’application et rouvre-la pour entrer ton mot de passe.');
+  const salt = rand(16); const k = await kek(pw, salt); const dk = await newDataKey(); const a = { salt, iter: ITER, w: await wrap(dk, k) };
+  await metaSet('auth', a); await metaSet('schema', SCHEMA); await doublerCle(a);
   key = dk;
   await loadAll();
 }
 export async function unlock(pw: string) {
   const a = await metaGet('auth'); const k = await kek(pw, a.salt, a.iter);
   try { key = await unwrap(a.w, k); } catch { throw new Error('Mot de passe incorrect'); }
-  await loadAll(); return true;
+  await doublerCle(a); await loadAll(); return true;
 }
 export async function changePassword(oldPw: string, pw: string) {
   const a = await metaGet('auth'); const k = await kek(oldPw, a.salt, a.iter);
   try { await unwrap(a.w, k); } catch { throw new Error('Ancien mot de passe incorrect'); }
-  const salt = rand(16); await metaSet('auth', { salt, iter: ITER, w: await wrap(key!, await kek(pw, salt)) });
+  const salt = rand(16); const n = { salt, iter: ITER, w: await wrap(key!, await kek(pw, salt)) }; await metaSet('auth', n); await doublerCle(n);
 }
 export const lock = () => { key = null; for (const c in data) delete data[c]; };
 export let illisibles = 0; // fiches abîmées, ignorées au chargement
@@ -114,7 +130,7 @@ export const uid = () => crypto.randomUUID ? crypto.randomUUID() : Array.from(ra
 export const all = <T = any>(c: string): T[] => Object.values(data[c] || {}) as T[];
 export const get = <T = any>(c: string, id?: string): T | undefined => id ? (data[c]?.[id] as T) : undefined;
 export async function put(c: string, o: any): Promise<any> {
-  if (readonly && c !== 'notifState') throw new Error('Appareil en lecture seule');
+  if (c !== 'notifState') modifiable();
   const now = new Date().toISOString(); const rec: any = { ...o, id: o.id || uid(), updated: now }; rec.created ||= now;
   const e = await encJSON(key!, rec); await ecrire(tx('recs', 'readwrite', s => { s.put(e, `${c}/${rec.id}`); }));
   (data[c] ||= {})[rec.id] = rec; notify(); // à l'écran seulement une fois écrit
@@ -127,6 +143,7 @@ export async function putRaw(c: string, rec: any, silent = true) {
   if (!silent) changed();
 }
 export async function del(c: string, id: string) {
+  modifiable();
   if (data[c]) delete data[c][id]; notify(); await tx('recs', 'readwrite', s => { s.delete(`${c}/${id}`); });
   await addTomb(`${c}/${id}`); changed();
 }
@@ -135,6 +152,7 @@ export async function setTomb(t: Record<string, string>) { tomb = t; await metaS
 // Fichiers (photos, PDF, signatures)
 const urlCache: Record<string, string> = {};
 export async function putBlob(b: Blob, id = uid()) {
+  modifiable();
   const e = await encBytes(key!, await b.arrayBuffer()); await ecrire(tx('blobs', 'readwrite', s => { s.put({ ...e, type: b.type }, id); }));
   urlCache[id] = URL.createObjectURL(b); changed(); return id;
 }
@@ -147,7 +165,7 @@ export async function getBlob(id: string): Promise<Blob | null> {
   return new Blob([await decBytes(key!, v)], { type: v.type });
 }
 export async function blobURL(id?: string) { if (!id) return ''; if (urlCache[id]) return urlCache[id]; const b = await getBlob(id); return b ? (urlCache[id] = URL.createObjectURL(b)) : ''; }
-export async function delBlob(id?: string) { if (!id) return; delete urlCache[id]; await tx('blobs', 'readwrite', s => { s.delete(id); }); await addTomb('_blob/' + id); changed(); }
+export async function delBlob(id?: string) { if (!id) return; modifiable(); delete urlCache[id]; await tx('blobs', 'readwrite', s => { s.delete(id); }); await addTomb('_blob/' + id); changed(); }
 // Réglages de synchronisation : la clé de synchro est stockée chiffrée par la clé de l'appareil
 export async function getSync(): Promise<{ email: string; raw: Uint8Array; remoteVersion?: string; last?: string; dirty?: boolean; head?: any } | null> {
   const v = await metaGet('sync'); if (!v || !key) return null;
@@ -165,12 +183,14 @@ export async function dumpAll() {
   for (const [id, v] of await allEntries('blobs')) blobs[id] = { type: v.type, bytes: await decBytes(key!, v) };
   return { schema: SCHEMA, data: JSON.parse(JSON.stringify(data)), blobs };
 }
+export const PERTE = 5; // nombre de fiches disparues à partir duquel on demande confirmation
 type Etat = { data: Record<string, Record<string, any>>; blobs?: Record<string, { type: string; bytes: Uint8Array }> };
 const FICHES = ['animaux', 'maitres', 'resas', 'decomptes', 'paiements', 'depenses', 'journal'];
 export const nbFiches = (d: Etat['data']) => FICHES.reduce((n, c) => n + Object.keys(d?.[c] || {}).length, 0);
 // Remplace toutes les fiches d'un coup : chiffrement d'abord, puis une seule transaction. Une coupure laisse les données d'avant intactes.
 // Sans « blobs » (copie automatique), les photos présentes sont gardées.
 export async function replaceAll(d0: Etat) {
+  modifiable();
   const d = renommerPhotos(d0);
   if (!nbFiches(d.data) && nbFiches(data)) throw new Error('Cette sauvegarde est vide : tes données actuelles sont gardées.');
   const now = new Date().toISOString(); const t = { ...tomb };
@@ -194,6 +214,7 @@ function renommerPhotos(d: Etat): Etat {
 }
 // Ajoute une sauvegarde aux données actuelles sans rien enlever : les fiches absentes reviennent (même supprimées), sinon la version la plus récente gagne
 export async function completer(d0: Etat) {
+  modifiable();
   const d = renommerPhotos(d0); const now = new Date().toISOString(), t = { ...tomb }; const recs: [string, Enc][] = [], blobs: [string, any][] = []; const la = new Set(await blobIds());
   for (const c in d.data) for (const id in d.data[c]) {
     const ici = data[c]?.[id], r = d.data[c][id]; const k = `${c}/${id}`;
@@ -204,8 +225,15 @@ export async function completer(d0: Etat) {
   await ecrire(multi(['recs', 'blobs', 'meta'], 'readwrite', x => { for (const [k, v] of recs) x.objectStore('recs').put(v, k); for (const [k, v] of blobs) x.objectStore('blobs').put(v, k); x.objectStore('meta').put(t, 'tomb'); }));
   await loadAll(); changed(); return recs.length;
 }
-// --- Copies automatiques (une par jour, 3 gardées : celle du jour 4 remplace celle du jour 1) : base séparée, chiffrées par la même clé, sans les photos ---
-const COPIES = 3;
+// --- Copies automatiques (une par jour ; gardées : les 7 dernières, puis une par semaine sur 4 semaines) : base séparée, chiffrées par la même clé, sans les photos ---
+const JOURS = 7, SEMAINES = 4, AVANT = 3;
+// Copies à effacer parmi une liste datée
+export function enTrop<T>(l: T[], date: (x: T) => string): T[] {
+  const sem = new Set<number>();
+  return [...l].sort((a, b) => date(b).localeCompare(date(a))).slice(JOURS).filter(x => {
+    const s = Math.floor(Date.parse(date(x).slice(0, 10)) / 6048e5); if (sem.has(s) || sem.size >= SEMAINES) return true; sem.add(s); return false;
+  });
+}
 async function baseCopies(): Promise<IDBDatabase> {
   const f = await factory();
   return new Promise((ok, ko) => { const r = f.open('gardienne-copies', 1); r.onupgradeneeded = () => { r.result.createObjectStore('copies'); }; r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
@@ -214,23 +242,25 @@ async function surCopies<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) =>
   const d = await baseCopies();
   try { return await new Promise((ok, ko) => { const t = d.transaction('copies', mode); const r = fn(t.objectStore('copies')) as any; t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => ko(t.error); }); } finally { d.close(); }
 }
-export type Copie = { id: string; date: string; motif: string; n: { animaux: number; maitres: number; resas: number }; total: number; e: Enc };
-export type Chute = { copie: Copie; avant: number; apres: number } | null;
-export let chute: Chute = null; // beaucoup de fiches ont disparu depuis la dernière copie : rotation suspendue, bonne copie gardée
+export type Copie = { id: string; date: string; motif: string; n: { animaux: number; maitres: number; resas: number }; total: number; e: Enc; alerte?: string };
+export type Chute = { copie: Copie; avant: number; apres: number; grave: boolean } | null;
+export let chute: Chute = null; // des fiches ont disparu depuis la copie de référence. Plus de la moitié (grave) : plus aucune nouvelle copie tant qu'elle n'a pas répondu
 export const jour = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const copies = async () => (await surCopies<Copie[]>('readonly', s => s.getAll())).sort((a, b) => b.date.localeCompare(a.date));
 export async function copier(motif = 'auto', accepter = false) {
-  if (!key) return; const l = await copies(); const date = new Date().toISOString(); const total = nbFiches(data);
+  if (!key) return; let alerte: string | undefined; const l = await copies(); const date = new Date().toISOString(); const total = nbFiches(data);
   if (motif === 'auto') {
     const der = l.find(c => c.motif === 'auto');
-    const c: Chute = !accepter && der && der.total >= 4 && total < der.total / 2 ? { copie: der, avant: der.total, apres: total } : null;
+    const ref = der?.alerte ? l.find(x => x.id === der.alerte) || der : der; // l'alerte reste jusqu'à sa réponse, même après de nouvelles copies
+    const grave = !!ref && ref.total >= 4 && total < ref.total / 2;
+    const c: Chute = !accepter && ref && (grave || ref.total - total >= PERTE) ? { copie: ref, avant: ref.total, apres: total, grave } : null; alerte = c?.copie.id;
     if (!!c !== !!chute || c?.apres !== chute?.apres) { chute = c; notify(); }
-    if (c || (!accepter && der && jour(new Date(der.date)) === jour())) return;
+    if (c?.grave || (!accepter && der && jour(new Date(der.date)) === jour())) return;
   }
   if (!total) return; // jamais de copie vide à la place d'une bonne
   const n = (c: string) => Object.keys(data[c] || {}).length; const id = uid();
-  const c: Copie = { id, date, motif, n: { animaux: n('animaux'), maitres: n('maitres'), resas: n('resas') }, total, e: await encJSON(key, data) };
-  const trop = l.filter(x => x.motif === motif).slice(COPIES - 1).map(x => x.id);
+  const c: Copie = { id, date, motif, n: { animaux: n('animaux'), maitres: n('maitres'), resas: n('resas') }, total, e: await encJSON(key, data), ...(alerte ? { alerte } : {}) };
+  const meme = [c, ...l.filter(x => x.motif === motif)]; const trop = (motif === 'auto' ? enTrop(meme, x => x.date) : meme.slice(AVANT)).map(x => x.id).filter(x => x !== alerte);
   await surCopies('readwrite', s => { s.put(c, id); for (const x of trop) s.delete(x); });
 }
 export async function lireCopie(id: string) {
@@ -254,7 +284,7 @@ export function diagnostic() {
 }
 // tout = revenir exactement à la copie ; sinon remettre seulement les fiches qui manquent, sans toucher aux autres
 export async function restaurer(d: Etat['data'], tout = false) {
-  await copier('avant'); let n = 0;
+  modifiable(); await copier('avant'); let n = 0;
   if (tout) await replaceAll({ data: d });
   else {
     const now = new Date().toISOString(), t = { ...tomb }; const recs: [string, Enc][] = [];

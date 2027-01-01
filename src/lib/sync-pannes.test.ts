@@ -37,12 +37,12 @@ describe('synchro : pannes et suppressions', () => {
     await a.sync.synchroniser({ force: true }); expect(a.db.all('animaux').length).toBe(3); expect(a.sync.getEtat().suppressions).toEqual({ n: 3, sur: 3 });
     await a.sync.garderMesFiches(); await b.sync.synchroniser({ force: true }); expect(b.db.all('animaux').length).toBe(3);
   }, 60000);
-  it('copies datées dans Google Drive : 3 gardées, récupérables après suppression', async () => {
+  it('copies datées dans Google Drive : gardées et récupérables après suppression', async () => {
     drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); await a.db.put('animaux', { id: 'rex', nom: 'Rex' });
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       for (let j = 1; j <= 4; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); if (j === 1) await a.sync.connecter('synchro123'); else await a.sync.synchroniser({ force: true }); }
-      const l = (await a.sync.anciennes()).filter(x => !x.rev); expect(l.map(x => x.date)).toEqual(['2027-01-04', '2027-01-03', '2027-01-02']);
+      const l = (await a.sync.anciennes()).filter(x => !x.rev); expect(l.map(x => x.date)).toEqual(['2027-01-04', '2027-01-03', '2027-01-02', '2027-01-01']);
       await a.db.del('animaux', 'rex'); await a.db.restaurer(await a.sync.lireAncienne(l[2])); expect(a.db.get('animaux', 'rex').nom).toBe('Rex');
     } finally { vi.useRealTimers(); }
   }, 60000);
@@ -63,5 +63,30 @@ describe('synchro : pannes et suppressions', () => {
     const f = await bk.exportBackup('fichier1'); await a.store.effacerAnimal('rex'); await a.sync.synchroniser({ force: true });
     await bk.importBackup(await bk.readBackup(f, 'fichier1')); await a.sync.synchroniser({ force: true });
     const r = a.db.get('animaux', 'rex'); expect(r.nom).toBe('Rex'); expect((await a.db.getBlobBytes(r.photo))!.bytes).toEqual(new Uint8Array([7]));
+  }, 60000);
+  it('une photo illisible sur Google Drive : signalée, les fiches et les autres photos passent', async () => {
+    drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); await a.db.put('animaux', { id: 'rex', nom: 'Rex' }); await a.sync.connecter('synchro123');
+    drive.set('bad', { id: 'bad', name: 'gardienne-fichier-abimee', version: '1', body: new Uint8Array(40) });
+    const p = await a.db.putBlob(new Blob([new Uint8Array([5])])); await a.db.put('animaux', { id: 'mia', nom: 'Mia', photo: p }); await a.sync.synchroniser({ force: true });
+    expect(a.sync.getEtat()).toMatchObject({ statut: 'ok', abimees: 1 }); expect(drive.has('bad')).toBe(true);
+    const b = await app(); await b.db.createPassword('motdepasse2'); await b.sync.connecter('synchro123'); expect(b.db.get('animaux', 'mia').nom).toBe('Mia'); expect(await b.db.getBlob(p)).not.toBeNull();
+  }, 60000);
+  it('envoi d’une photo en échec : les fiches partent, la photo est réessayée et l’autre appareil la reçoit', async () => {
+    drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); await a.sync.connecter('synchro123'); const b = await app(); await b.db.createPassword('motdepasse2'); await b.sync.connecter('synchro123'); await a.sync.synchroniser({ force: true });
+    const vrai = drive.set; drive.set = function (k: string, f: any) { if (f.name.startsWith('gardienne-fichier-')) throw new Error('plus de place'); return vrai.call(this, k, f); } as any; let p = '';
+    try { p = await a.db.putBlob(new Blob([new Uint8Array([5])])); await a.db.put('animaux', { id: 'mia', nom: 'Mia', photo: p }); await a.sync.synchroniser({ force: true }).catch(() => {}); expect(a.sync.getEtat().statut).toBe('erreur'); } finally { drive.set = vrai; }
+    await b.sync.synchroniser(); expect(b.db.get('animaux', 'mia').nom).toBe('Mia'); expect(await b.db.getBlob(p)).toBeNull();
+    await a.sync.synchroniser(); expect(a.sync.getEtat().statut).toBe('ok'); await b.sync.synchroniser(); expect(await b.db.getBlob(p)).not.toBeNull();
+  }, 60000);
+  it('suppression partielle sur un autre appareil : 4 passent, 5 demandent confirmation', async () => {
+    drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); for (let i = 0; i < 100; i++) await a.db.put('animaux', { id: 'a' + i, nom: 'A' }); await a.sync.connecter('synchro123');
+    const b = await app(); await b.db.createPassword('motdepasse2'); await b.sync.connecter('synchro123');
+    for (let i = 0; i < 4; i++) await b.db.del('animaux', 'a' + i); await b.sync.synchroniser({ force: true }); await a.sync.synchroniser({ force: true }); expect(a.db.all('animaux').length).toBe(96);
+    for (let i = 4; i < 9; i++) await b.db.del('animaux', 'a' + i); await b.sync.synchroniser({ force: true }); await a.sync.synchroniser({ force: true }); expect(a.db.all('animaux').length).toBe(96); expect(a.sync.getEtat().suppressions).toEqual({ n: 5, sur: 96 }); expect(a.sync.getEtat().message).toContain('animaux : 5');
+    await a.sync.synchroniser({ force: true, accepter: true }); expect(a.db.all('animaux').length).toBe(91);
+  }, 60000);
+  it('lecture seule : rien n’est envoyé ni reçu', async () => {
+    drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); await a.db.put('animaux', { id: 'rex', nom: 'Rex' }); await a.sync.connecter('synchro123'); await a.db.setReadonly(true); appels = 0;
+    await a.sync.synchroniser({ force: true }); expect(appels).toBe(0); expect(a.sync.getEtat().statut).toBe('lecture');
   }, 60000);
 });

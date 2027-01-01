@@ -75,7 +75,8 @@ function Reminders() {
     const v = () => document.visibilityState === 'visible' && run(); document.addEventListener('visibilitychange', v);
     const onMsg = (e: MessageEvent) => { if (e.data?.type === 'notif-action') import('./lib/notifs').then(m => m.setEtat(e.data.key, e.data.action === 'fait' ? 'fait' : 'reporte', e.data.action === 'r10' ? 10 : 60)); };
     navigator.serviceWorker?.addEventListener('message', onMsg);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', v); navigator.serviceWorker?.removeEventListener('message', onMsg); };
+    const refus = (e: PromiseRejectionEvent) => { if (e.reason instanceof db.LectureSeule) { e.preventDefault(); toast(e.reason.message); } }; addEventListener('unhandledrejection', refus); // bouton touché en lecture seule
+    return () => { removeEventListener('unhandledrejection', refus); clearInterval(t); document.removeEventListener('visibilitychange', v); navigator.serviceWorker?.removeEventListener('message', onMsg); };
   }, []);
   return null;
 }
@@ -86,6 +87,16 @@ function ChuteBandeau() {
     <button className="btn sm" onClick={async () => { try { const n = await db.restaurer(await db.lireCopie(c.copie.id)); toast(`${n} éléments récupérés`); } catch (e: any) { toast(e.message); } }}>Récupérer</button>
     <button className="btn sm ghost" onClick={async () => { if (await confirm({ title: 'Ces suppressions sont voulues ?', text: 'Les prochaines copies automatiques partiront des fiches actuelles.', ok: 'Oui, c’est voulu' })) await db.copier('auto', true); }}>C’est normal</button></div>;
 }
+// Les fiches sont là mais la clé a disparu (et son double aussi) : ne jamais proposer une appli neuve sans prévenir
+function SansCle({ onSauvegarde }: { onSauvegarde: () => void }) {
+  const { confirm } = useUI();
+  return <div className="lock"><ThemeLogo s={120} /><h1>La Gardienne de vos Compagnons</h1>
+    <div className="card" role="alert"><h2 style={{ fontSize: 20, marginBottom: 6 }}>Tes fiches sont là, mais leur clé manque</h2>
+      <p>L’application n’a rien effacé. <b>Ne la désinstalle pas</b> et n’efface pas les données de Chrome.</p>
+      <p>Réessaie d’abord. Si le message revient, tu peux récupérer tes fiches depuis Google Drive ou un fichier de sauvegarde.</p>
+      <button className="btn block" onClick={() => location.reload()}><Ic n="refresh" s={18} />Réessayer</button>
+      <button className="btn ghost block" style={{ marginTop: 10 }} onClick={async () => { if (await confirm({ title: 'Repartir d’une sauvegarde ?', text: 'Tu vas créer un nouveau mot de passe, puis récupérer tes fiches depuis Google Drive ou un fichier. Sans l’un des deux, les fiches de cet appareil resteront illisibles.', ok: 'Continuer', danger: true })) onSauvegarde(); }}>Récupérer depuis une sauvegarde</button></div></div>;
+}
 function Panne() {
   return <div className="lock"><ThemeLogo s={120} /><h1>La Gardienne de vos Compagnons</h1>
     <div className="card" role="alert"><h2 style={{ fontSize: 20, marginBottom: 6 }}>Tes données ne répondent pas</h2>
@@ -94,11 +105,11 @@ function Panne() {
       <button className="btn block" onClick={() => location.reload()}><Ic n="refresh" s={18} />Réessayer</button></div></div>;
 }
 export default function App() {
-  const [boot, setBoot] = useState<'loading' | 'new' | 'locked' | 'panne'>('loading'); const [splash, setSplash] = useState(true); const [open, setOpen] = useState(false);
-  useEffect(() => { preloadGoogle(); Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(() => setBoot('panne')) /* jamais « nouvelle appli » si la lecture échoue */; }, []);
+  const [boot, setBoot] = useState<'loading' | 'new' | 'locked' | 'panne' | 'cle'>('loading'); const [splash, setSplash] = useState(true); const [open, setOpen] = useState(false);
+  useEffect(() => { preloadGoogle(); Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(e => setBoot(e instanceof db.CleManquante ? 'cle' : 'panne')) /* jamais « nouvelle appli » si la lecture échoue */; }, []);
   const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); db.demanderPersistance(); const copie = () => { if (document.visibilityState === 'visible') db.copier().catch(e => console.error('copie automatique', e)); }; copie(); document.addEventListener('visibilitychange', copie); if (location.hash.length < 3) location.hash = '#/accueil'; };
   return <UIProvider>
     {splash && <Splash ready={boot !== 'loading'} onDone={() => setSplash(false)} />}
-    {boot !== 'loading' && (open ? <><Routes /><Reminders /></> : boot === 'panne' ? <Panne /> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}
+    {boot !== 'loading' && (open ? <><Routes /><Reminders /></> : boot === 'panne' ? <Panne /> : boot === 'cle' ? <SansCle onSauvegarde={() => setBoot('new')} /> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}
   </UIProvider>;
 }

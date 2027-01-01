@@ -59,17 +59,55 @@ describe('protection des données', () => {
     try { await db.put('animaux', { id: 'mia', nom: 'Mia' }); } finally { p.transaction = vrai; }
     const db2 = await reouvre(); await db2.unlock('motdepasse1'); expect(db2.get('animaux', 'mia').nom).toBe('Mia');
   });
-  it('rotation sur 3 jours : le jour 4 remplace le jour 1 ; une chute brutale garde les bonnes copies', async () => {
+  it('rotation : 7 jours puis une copie par semaine ; une chute brutale garde les bonnes copies', async () => {
     const db = await remplie(); for (let i = 0; i < 5; i++) await db.put('animaux', { id: 'a' + i, nom: 'A' + i });
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       for (let j = 1; j <= 5; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); await db.copier(); }
       const jours = async () => (await db.copies()).filter(c => c.motif === 'auto').map(c => db.jour(new Date(c.date)).slice(-2));
-      expect(await jours()).toEqual(['05', '04', '03']);
+      expect(await jours()).toEqual(['05', '04', '03', '02', '01']);
       for (let i = 0; i < 5; i++) await db.del('animaux', 'a' + i);
       for (let j = 6; j <= 9; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); await db.copier(); }
-      expect(await jours()).toEqual(['05', '04', '03']); expect(db.chute).toMatchObject({ avant: 6, apres: 1 });
+      expect(await jours()).toEqual(['05', '04', '03', '02', '01']); expect(db.chute).toMatchObject({ avant: 6, apres: 1 });
       expect(await db.restaurer(await db.lireCopie(db.chute!.copie.id))).toBe(5); expect(db.all('animaux').length).toBe(6); expect(db.chute).toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+  it('60 jours d’ouverture : 7 copies quotidiennes et 4 hebdomadaires, environ un mois en arrière', async () => {
+    const db = await remplie(); vi.useFakeTimers({ toFake: ['Date'] });
+    try { for (let j = 1; j <= 60; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); await db.copier(); }
+      const l = await db.copies(); expect(l.length).toBe(11); const age = (Date.now() - Date.parse(l[10].date)) / 864e5; expect(age).toBeGreaterThan(25); expect(age).toBeLessThan(36);
+    } finally { vi.useRealTimers(); }
+  }, 60000);
+  it('perte partielle (5 fiches sur 41) : alerte gardée jusqu’à la réponse, les copies continuent', async () => {
+    const db = await remplie(); for (let i = 0; i < 40; i++) await db.put('animaux', { id: 'a' + i, nom: 'A' + i }); vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2027, 0, 1, 10)); await db.copier(); for (let i = 0; i < 4; i++) await db.del('animaux', 'a' + i); await db.copier(); expect(db.chute).toBeNull();
+      await db.del('animaux', 'a4'); await db.copier(); expect(db.chute).toMatchObject({ avant: 41, apres: 36, grave: false });
+      for (let j = 2; j <= 20; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); await db.copier(); expect(db.chute?.avant).toBe(41); }
+      expect(db.jour(new Date((await db.copies())[0].date))).toBe('2027-01-20');
+      expect(await db.restaurer(await db.lireCopie(db.chute!.copie.id))).toBe(5); expect(db.chute).toBeNull();
+      for (let i = 0; i < 5; i++) await db.del('animaux', 'a' + i); vi.setSystemTime(new Date(2027, 0, 21, 10)); await db.copier(); expect(db.chute).not.toBeNull();
+      await db.copier('auto', true); expect(db.chute).toBeNull(); vi.setSystemTime(new Date(2027, 0, 22, 10)); await db.copier(); expect(db.chute).toBeNull();
+    } finally { vi.useRealTimers(); }
+  }, 60000);
+  it('lecture seule : aucune suppression, photo, restauration ni import', async () => {
+    const db = await remplie(); const p = await db.putBlob(new Blob([new Uint8Array([7])])); await db.copier(); const c = await db.lireCopie((await db.copies())[0].id); await db.setReadonly(true);
+    const avant = JSON.stringify(db.data); const store = await import('./store');
+    for (const f of [() => db.del('animaux', 'rex'), () => db.delBlob(p), () => db.putBlob(new Blob([new Uint8Array([1])])), () => db.restaurer(c), () => db.restaurer(c, true), () => db.replaceAll({ data: c }), () => db.completer({ data: c }), () => store.effacerAnimal('rex')]) await expect(f()).rejects.toThrow('lecture seule');
+    expect(JSON.stringify(db.data)).toBe(avant); expect(db.tomb).toEqual({}); expect(await db.getBlob(p)).not.toBeNull();
+    await expect(store.archiveAttentes()).resolves.toBeUndefined();
+  });
+  const sansCle = async (avecDouble: boolean) => {
+    const ouvre = (n: string) => new Promise<IDBDatabase>(ok => { const r = indexedDB.open(n, 1); r.onsuccess = () => ok(r.result); });
+    for (const [n, s] of [['gardienne', 'meta'], ...(avecDouble ? [] : [['gardienne-cle', 'cle']])]) { const d = await ouvre(n); await new Promise<void>(ok => { const t = d.transaction(s, 'readwrite'); t.objectStore(s).delete('auth'); t.oncomplete = () => ok(); }); d.close(); }
+  };
+  it('clé disparue : reprise depuis son double, avec le dernier mot de passe', async () => {
+    const db = await remplie(); await db.changePassword('motdepasse1', 'nouveaupass2'); await sansCle(true);
+    const b = await reouvre(); expect(await b.hasPassword()).toBe(true); await b.unlock('nouveaupass2'); expect(b.get('animaux', 'rex').nom).toBe('Rex');
+  });
+  it('clé et double disparus : jamais « nouvelle appli », et repartir d’une sauvegarde reste possible', async () => {
+    const db = await remplie(); const s = { data: JSON.parse(JSON.stringify(db.data)) }; await sansCle(false);
+    const b = await reouvre(); await expect(b.hasPassword()).rejects.toBeInstanceOf(b.CleManquante);
+    await b.createPassword('autrepasse3'); expect(b.illisibles).toBe(1); await b.completer(s); expect(b.get('animaux', 'rex').nom).toBe('Rex'); expect(b.illisibles).toBe(0);
   });
 });
