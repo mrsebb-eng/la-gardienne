@@ -11,6 +11,30 @@ export const partFor = (list: Tranche[], t: string) => {
   return p;
 };
 export type Prix = { semaine: number | null; weekend: number | null; ferie: number | null };
+/** Prix propre à un animal : chaque case remplie remplace le tarif général, une case vide (null) garde le tarif général. 0 est un vrai prix (gratuit). */
+export const prixFusion = (propre: Partial<Prix> | null | undefined, general: Prix): Prix =>
+  ({ semaine: propre?.semaine ?? general.semaine, weekend: propre?.weekend ?? general.weekend, ferie: propre?.ferie ?? general.ferie });
+export type PrixApplique = { typeId: string; label: string; chien: boolean; unite: string; nom: string; prix: Prix };
+/** Lignes « Tarifs appliqués » du décompte. Les noms ne sont écrits que si des animaux ont des prix différents pour la même prestation. */
+export function texteTarifs(liste: PrixApplique[], plusieurs = false): { t: string; hl?: boolean }[] {
+  const groupes: (PrixApplique & { noms: string[] })[] = [];
+  for (const x of liste) {
+    if (x.prix.semaine == null) continue;
+    const p = { semaine: x.prix.semaine, weekend: x.prix.weekend ?? x.prix.semaine, ferie: x.prix.ferie ?? x.prix.semaine };
+    const g = groupes.find(y => y.typeId === x.typeId && y.prix.semaine === p.semaine && y.prix.weekend === p.weekend && y.prix.ferie === p.ferie);
+    if (g) { if (!g.noms.includes(x.nom)) g.noms.push(x.nom); } else groupes.push({ ...x, prix: p, noms: [x.nom] });
+  }
+  const types = new Set(groupes.map(g => g.typeId)).size;
+  return groupes.flatMap(g => {
+    const { semaine, weekend, ferie } = g.prix; const u = g.unite === 'jour' ? '/jour' : '/passage';
+    const pre = (plusieurs || types > 1 || !g.chien ? `${g.label} : ` : '') + (groupes.filter(y => y.typeId === g.typeId).length > 1 ? `${g.noms.join(' et ')} : ` : '');
+    if (weekend === semaine && ferie === semaine) return [{ t: `${pre}${semaine}€${u}` }];
+    const o: { t: string; hl?: boolean }[] = [{ t: `${pre}${semaine}euros${u} en semaine` }];
+    if (weekend === ferie) o.push({ t: `${pre}${weekend}euros les samedis, dimanches et jours fériés`, hl: true });
+    else o.push({ t: `${pre}${weekend}euros les samedis et dimanches`, hl: true }, { t: `${pre}${ferie}euros les jours fériés`, hl: true });
+    return o;
+  });
+}
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 export type Ligne = { date: string; label: string; heure?: string; type: DayType; base: number; part: number; montant: number; fixe?: boolean };
 // Calcul jour par jour pour un animal

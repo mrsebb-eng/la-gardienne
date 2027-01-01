@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Top, Ic, go, back, T, Sel, useUI, Empty, Badge, Fab, Seg } from '../ui/kit';
-import { maitre, nomMaitre, maitreDe, animal, settings, saveSettings, nextNumero, statutDecompte, STATUT_DEC, paye, paiementsDe, reservations, lignesResa, typeOf, types, tarifOf, actives, coordDecompte } from '../lib/store';
+import { Top, Ic, go, back, T, Sel, useUI, Empty, Badge, Fab, Seg, Sheet, Ava } from '../ui/kit';
+import { maitre, nomMaitre, maitreDe, animal, settings, saveSettings, nextNumero, statutDecompte, STATUT_DEC, paye, paiementsDe, reservations, lignesResa, typeOf, types, tarifOf, actives, coordDecompte, animaux, prixPour, typeTarif, typesTarifAnimal, aPrixPropre, saveTarifsAnimal } from '../lib/store';
 import { all, get, put, del } from '../lib/db';
 import { today, fr, range, dayType, frLong, holiday, addDays } from '../lib/dates';
-import { eur, round2, partLabel, type Tranche } from '../lib/pricing';
+import { eur, round2, partLabel, texteTarifs, type Prix, type Tranche } from '../lib/pricing';
 import { share } from '../lib/files';
 
 export function Decomptes() {
@@ -18,13 +18,10 @@ export function Decomptes() {
         : <Empty icon="doc">Aucun décompte. Ouvre une réservation et touche « Faire le décompte ».</Empty>}
     </div><Fab label="Nouveau décompte" onClick={() => go('decompte/new')} /></>;
 }
-function tarifsTxt(typeIds: string[]) {
-  const o: { t: string; hl?: boolean }[] = [];
-  for (const id of [...new Set(typeIds)]) { const p = tarifOf(id); const t = typeOf(id); const u = p.unite === 'jour' ? '/jour' : '/passage'; const pre = typeIds.length > 1 || t.espece !== 'chien' ? `${t.label} : ` : '';
-    if (p.semaine == null) continue;
-    if (p.weekend === p.semaine && p.ferie === p.semaine) o.push({ t: `${pre}${p.semaine}€${u}` });
-    else { o.push({ t: `${pre}${p.semaine}euros${u} en semaine` }); if (p.weekend === p.ferie) o.push({ t: `${pre}${p.weekend}euros les samedis, dimanches et jours fériés`, hl: true }); else { o.push({ t: `${pre}${p.weekend}euros les samedis et dimanches`, hl: true }); o.push({ t: `${pre}${p.ferie}euros les jours fériés`, hl: true }); } } }
-  return o;
+/** Tarifs réellement appliqués aux animaux de ces réservations (prix propres et prix déjà figés compris). */
+function tarifsTxt(resas: any[]) {
+  return texteTarifs(resas.flatMap(r => r.animaux.map((a: string) => { const tid = typeTarif(r.typeId, a); const t = typeOf(tid);
+    return { typeId: tid, label: t.label, chien: t.espece === 'chien', unite: tarifOf(tid).unite, nom: animal(a)?.nom || 'Animal', prix: prixPour(r, a) }; })), resas.length > 1);
 }
 export function buildDecompte(rid: string) {
   const r = get('resas', rid); const mid = r.maitreId || maitreDe(animal(r.animaux[0]))?.id;
@@ -36,7 +33,7 @@ export function buildDecompte(rid: string) {
   const dates = [...new Set(Object.values(per).flatMap(p => Object.keys(p)))].sort();
   const lignes = dates.map(d => { const any = ids.map(a => per[a][d]).find(Boolean); return { date: d, label: any.label[0].toUpperCase() + any.label.slice(1), heure: ids.map(a => per[a][d]?.heure).find(h => h && !h.includes('–')) || (any.heure || ''), type: dayType(d), montants: ids.map(a => per[a][d] ? (per[a][d].part === 0 ? null : per[a][d].montant) : null) }; });
   const ac = resas.reduce((s, x) => s + (x.acompte?.recu ? +x.acompte.montant || 0 : 0), 0);
-  return recalc({ numero: nextNumero(), date: today(), echeance: addDays(today(), 14), maitreId: mid, maitreNom: nomMaitre(m), reservationIds: resas.map(x => x.id), animaux: ids, animauxNoms: ids.map(a => animal(a)?.nom), lieu: r.lieu, lignes, libres: [], remise: null, mentions: [...settings().mentions], tarifsTxt: tarifsTxt(resas.map(x => x.typeId)), acompteDeduit: ac, ...coordDecompte(null) });
+  return recalc({ numero: nextNumero(), date: today(), echeance: addDays(today(), 14), maitreId: mid, maitreNom: nomMaitre(m), reservationIds: resas.map(x => x.id), animaux: ids, animauxNoms: ids.map(a => animal(a)?.nom), lieu: r.lieu, lignes, libres: [], remise: null, mentions: [...settings().mentions], tarifsTxt: tarifsTxt(resas), acompteDeduit: ac, ...coordDecompte(null) });
 }
 export function recalc(d: any) {
   const st = d.animaux.map((_: any, i: number) => round2(d.lignes.reduce((s: number, l: any) => s + (+l.montants[i] || 0), 0)));
@@ -121,6 +118,31 @@ export function Modele() {
     </div></>;
 }
 const PARTS: [string, string][] = [['1', 'Journée complète'], ['0.6667', '2/3'], ['0.5', '1/2'], ['0.3333', '1/3'], ['0', 'Rien (/)']];
+const CASES: [keyof Prix, string][] = [['semaine', 'Semaine (€)'], ['weekend', 'Sam. / dim. (€)'], ['ferie', 'Férié (€)']];
+/** « 🐶 semaine 12 € · sam./dim. 18 € » : prix propres d'un animal, en une ligne par prestation. */
+export const resumePrix = (a: any): string[] => types().filter(t => aPrixPropre({ tarifs: { x: a?.tarifs?.[t.id] } })).map(t => { const p = a.tarifs[t.id];
+  return `${t.icon} ${[p.semaine != null && `semaine ${eur(p.semaine)}`, p.weekend != null && `sam./dim. ${eur(p.weekend)}`, p.ferie != null && `férié ${eur(p.ferie)}`].filter(Boolean).join(' · ')}`; });
+export function PrixAnimalSheet({ id, onClose }: { id: string; onClose: () => void }) {
+  const { toast } = useUI(); const a = animal(id); const [p, setP] = useState<any>(() => JSON.parse(JSON.stringify(a?.tarifs || {}))); if (!a) return null;
+  const save = async (x: any) => { try { await saveTarifsAnimal(id, x); toast(aPrixPropre(animal(id)) ? `Prix de ${a.nom} enregistré` : `${a.nom} suit le tarif général`); onClose(); } catch (e: any) { toast('Prix non enregistré : ' + (e?.message || e)); } };
+  return <Sheet title={`Prix pour ${a.nom}`} onClose={onClose}>
+    <p className="small muted" style={{ marginTop: 0 }}>Remplis seulement ce qui change. Une case vide garde le tarif général (écrit en gris).</p>
+    {typesTarifAnimal(id).map(t => { const g = tarifOf(t.id); return <div key={t.id} className="card" style={{ marginBottom: 10 }}><h3>{t.icon} {t.label}</h3>
+      <div className="g3">{CASES.map(([k, l]) => <T key={k} label={l} type="number" step="0.5" min="0" value={p[t.id]?.[k]} placeholder={g[k] == null ? '' : String(g[k])} onChange={(v: any) => setP((x: any) => ({ ...x, [t.id]: { ...x[t.id], [k]: v } }))} />)}</div></div>; })}
+    <p className="tiny muted">Vaut pour les nouvelles réservations de {a.nom}.</p>
+    <div className="row end">{aPrixPropre(a) && <button className="btn ghost" onClick={() => save({})}>Revenir au tarif général</button>}<button className="btn" onClick={() => save(p)}><Ic n="check" s={20} />Enregistrer</button></div>
+  </Sheet>;
+}
+function PrixParAnimal() {
+  const [q, setQ] = useState(''); const [ed, setEd] = useState<string | null>(null);
+  const list = q.trim() ? animaux().filter(a => (a.nom + ' ' + nomMaitre(maitreDe(a))).toLowerCase().includes(q.trim().toLowerCase())).slice(0, 20) : animaux().filter(aPrixPropre);
+  return <div className="card"><h3>🐾 Prix par animal</h3>
+    <p className="small muted" style={{ marginTop: 0 }}>Donne à un animal son propre prix : il remplace le tarif général pour lui seul.</p>
+    <div className="field"><input type="search" placeholder="Chercher un animal ou son maître…" aria-label="Chercher un animal" value={q} onChange={e => setQ(e.target.value)} /></div>
+    {list.map(a => <button key={a.id} className="item" style={{ padding: '6px 0' }} onClick={() => setEd(a.id)}><Ava a={a} s={36} /><div className="b"><b>{a.nom}</b><small>{nomMaitre(maitreDe(a))}</small>{aPrixPropre(a) ? resumePrix(a).map((x, i) => <small key={i}>{x}</small>) : <small>Tarif général</small>}</div><span className="btn sm til">{aPrixPropre(a) ? 'Modifier' : 'Fixer'}</span></button>)}
+    {!list.length && <div className="tiny muted">{q.trim() ? 'Aucun animal ne correspond.' : 'Aucun prix particulier : tous les animaux suivent le tarif général.'}</div>}
+    {ed && <PrixAnimalSheet id={ed} onClose={() => setEd(null)} />}</div>;
+}
 export function Tarifs() {
   const { toast } = useUI(); const [tr, setTr] = useState<any>(JSON.parse(JSON.stringify(settings().tranches))); const [tf, setTf] = useState<any[]>(() => types().map(t => ({ ...tarifOf(t.id), typeId: t.id, id: all('tarifs').find(x => x.typeId === t.id)?.id })));
   const save = async () => { for (const t of tf) await put('tarifs', { ...t, effet: today() }); await saveSettings({ tranches: tr }); toast('Tarifs enregistrés (valables pour les nouvelles réservations)'); };
@@ -135,6 +157,7 @@ export function Tarifs() {
         <div className="g3">{(['semaine', 'weekend', 'ferie'] as const).map(k => <T key={k} label={k === 'semaine' ? 'Semaine (€)' : k === 'weekend' ? 'Sam. / dim. (€)' : 'Férié (€)'} type="number" step="0.5" value={t[k]} onChange={(v: any) => setTf(tf.map((x, j) => j === i ? { ...x, [k]: v } : x))} />)}</div>
         <Sel label="Unité" value={t.unite} onChange={v => setTf(tf.map((x, j) => j === i ? { ...x, unite: v } : x))} opts={[['jour', 'Par jour'], ['passage', 'Par passage']]} />
         {t.semaine == null && <div className="tiny" style={{ color: 'var(--attt)' }}>Tarif à compléter.</div>}</div>; })}
+      <PrixParAnimal />
       {trEdit('arrivee', 'Jour d’arrivée : part selon l’heure')}{trEdit('depart', 'Jour de départ : part selon l’heure')}
       <div className="card"><h3>Prix extraits de tes décomptes</h3><p className="small muted" style={{ marginTop: 0 }}>Pas encore disponible dans cette version : la lecture automatique d’une photo ou d’un PDF demande un module de reconnaissance de texte. En attendant, recopie les prix ci-dessus.</p></div>
       <button className="btn" onClick={save}><Ic n="check" s={20} />Enregistrer les tarifs</button>

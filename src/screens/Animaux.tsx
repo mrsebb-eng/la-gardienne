@@ -8,6 +8,7 @@ import { PALETTE, textOn, tooGreen, validHex } from '../lib/colors';
 import { compress, pick, share } from '../lib/files';
 import { fr, today, heure } from '../lib/dates';
 import { InjuryView } from './Journal';
+import { PrixAnimalSheet, resumePrix } from './Decomptes';
 import { RaceField } from '../ui/RaceField';
 import { lireRace, racesDe } from '../lib/races';
 
@@ -97,7 +98,7 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
   const choisirPrincipale = async (p: string) => { const b = await getBlob(p); if (!b) return toast('Photo introuvable sur cet appareil.'); setCrop({ blob: b, origId: p, initial: a.photoOrig === p ? a.cadrage : undefined, titre: 'Photo de profil', ok: 'Utiliser cette photo' }); };
   const ms = (a.maitres || []).map(maitre).filter(Boolean); const sa = a.sante || {}; const set = (t: string) => replace(`animal/${id}?tab=${t}`);
   const resas = reservations().filter(r => r.animaux?.includes(id)).sort((x, y) => y.debut.localeCompare(x.debut)); const j = all('journal').filter(x => x.animalId === id).sort((x, y) => (y.date + y.heure).localeCompare(x.date + x.heure));
-  const [choix, setChoix] = useState<string[] | null>(null);
+  const [choix, setChoix] = useState<string[] | null>(null); const [prix, setPrix] = useState(false);
   const basculer = (p: string) => setChoix(c => c && (c.includes(p) ? c.filter(x => x !== p) : [...c, p]));
   const supprimer = async () => { const n = choix?.length || 0; if (!n) return;
     const profil = choix!.includes(a.photoOrig || a.photo) || choix!.includes(a.photo);
@@ -116,6 +117,8 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
         <div className="card"><h3>Identité</h3><Line k="Né(e) le" v={a.naissance && fr(a.naissance)} /><Line k="Stérilisé(e)" v={a.sterilise ? 'Oui' : a.sterilise === false ? 'Non' : ''} /><Line k="Date de castration" v={a.castration && fr(a.castration)} /><Line k="Puce" v={a.puce} /><PuceCodeBarres puce={a.puce} nom={a.nom} /><Line k="Assurance" v={a.assurance} /></div>
         <div className="card"><h3>Caractère</h3>{a.temperament ? <p style={{ marginTop: 0 }}>{a.temperament}</p> : <p className="muted small">Rien de noté.</p>}<div>{(a.etiquettes || []).map((e: string) => <span key={e} className="tagc on">{e}</span>)}</div></div>
         <Relations a={a} />
+        <div className="card"><h3><Ic n="euro" s={20} />Prix</h3>{resumePrix(a).length ? resumePrix(a).map((x, i) => <div key={i} className="small">{x}</div>) : <p className="muted small" style={{ margin: 0 }}>Tarif général.</p>}
+          <button className="btn sm ghost" style={{ marginTop: 10 }} onClick={() => setPrix(true)}><Ic n="edit" s={16} />{resumePrix(a).length ? 'Modifier son prix' : 'Fixer un prix particulier'}</button></div>
         <div className="card"><div className="row sb"><h3>Photos</h3>{(a.galerie || []).length > 0 && (choix ? <button className="lnk small" onClick={() => setChoix(null)}>Annuler</button> : <button className="lnk small" onClick={() => setChoix([])}>Sélectionner</button>)}</div>
           <p className="tiny muted" style={{ marginTop: -4 }}>{choix ? 'Touche les photos à supprimer.' : 'Touche une photo pour en faire la photo de profil (avec recadrage). Appui long : en grand.'}</p>
           <div className={'photos' + (choix ? ' choix' : '')}>{(a.galerie || []).map((p: string) => { const on = !!choix?.includes(p); return <span key={p} className={'ph' + (on ? ' on' : '')} role={choix ? 'checkbox' : undefined} aria-checked={choix ? on : undefined}><PhotoZoom id={p} titre={a.nom} onTap={() => choix ? basculer(p) : choisirPrincipale(p)} />{choix && <span className="coche" aria-hidden="true">{on && <Ic n="check" s={16} />}</span>}</span>; })}
@@ -149,6 +152,7 @@ export function AnimalFiche({ id, tab }: { id: string; tab: string }) {
         <div className="card"><h3>Modifications de la fiche</h3>{(a.historique || []).slice(-20).reverse().map((h: any, i: number) => <div key={i} className="small" style={{ padding: '3px 0' }}><span className="muted">{new Date(h.date).toLocaleString('fr-BE', { dateStyle: 'short', timeStyle: 'short' })}</span> · {h.champs}</div>)}{!(a.historique || []).length && <p className="muted small">Aucune.</p>}</div>
       </>}
     </div>
+    {prix && <PrixAnimalSheet id={id} onClose={() => setPrix(false)} />}
     {crop && <Recadrage blob={crop.blob} initial={crop.initial} titre={crop.titre} ok={crop.ok} onCancel={() => setCrop(null)} onDone={async (b, c) => { const r = crop; setCrop(null); try { await definirPhoto(id, r!.origId!, b, c); toast('Photo de profil mise à jour'); } catch (e: any) { toast('Photo non enregistrée : ' + (e?.message || e)); } }} />}</>;
 }
 const LABELS: Record<string, string> = { nom: 'nom', espece: 'espèce', race: 'race', sexe: 'sexe', naissance: 'naissance', sterilise: 'stérilisation', castration: 'date de castration', puce: 'puce', couleur: 'couleur', temperament: 'tempérament', etiquettes: 'étiquettes', alimentation: 'alimentation', assurance: 'assurance', maitres: 'maîtres', sante: 'santé', photo: 'photo', liens: 'liens', ententes: 'ententes' };
@@ -193,6 +197,7 @@ export function AnimalForm({ id, q }: { id?: string; q: URLSearchParams }) {
     // Photos supprimées pendant que le formulaire (ou son brouillon) était ouvert : on ne les remet pas
     const ok = new Set(await blobIds()); const cur = ex && animal(ex.id); let fix: any = { galerie: (a.galerie || []).filter((p: string) => ok.has(p)) };
     if (a.photo && !ok.has(a.photo)) fix = { ...fix, photo: cur?.photo || fix.galerie[0], photoOrig: cur?.photoOrig, cadrage: cur?.cadrage };
+    if (ex) fix.tarifs = cur?.tarifs; // le prix se règle ailleurs : un vieux brouillon ne doit pas l'effacer
     const s = await put('animaux', { ...a, ...fix, historique: [...(a.historique || []), ...(ch.length ? [{ date: new Date().toISOString(), champs: ch.join(', ') }] : [])] });
     oublierBrouillon(dk); toast('Fiche enregistrée'); go('animal/' + s.id);
   };

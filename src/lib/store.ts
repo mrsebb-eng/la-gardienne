@@ -1,7 +1,7 @@
 import { PREFS_DEFAUT, type ThemePrefs } from './themes';
 import * as db from './db';
 import { all, get, put } from './db';
-import { DEFAULT_TRANCHES, calcGarde, type Prix, round2, total, type Tranches } from './pricing';
+import { DEFAULT_TRANCHES, calcGarde, prixFusion, type Prix, round2, total, type Tranches } from './pricing';
 import { addDays, range, dayType, today, dt, iso, toMin } from './dates';
 import { PALETTE, deltaE, SEUIL_PROCHE } from './colors';
 
@@ -143,11 +143,24 @@ export function charge(d: string): 'calme' | 'charge' | 'complet' {
   if (n >= Math.max(1, s.seuilCapacite - 1) || m === s.maxMouvements) return 'charge';
   return 'calme';
 }
+/** Prestation dont le tarif s'applique à cet animal (un chat dans une garde de chien est compté au tarif chat). */
+export function typeTarif(typeId: string, aId: string): string {
+  const t = typeOf(typeId), a = animal(aId);
+  if (t.mode === 'jours' && t.espece && a && a.espece !== t.espece) return types().find(x => x.mode === 'jours' && x.espece === a.espece)?.id || typeId;
+  return typeId;
+}
+// Prix propres à un animal : champ facultatif a.tarifs = { [typeId]: { semaine, weekend, ferie } }. Absent ou vide = tarif général.
+export const typesTarifAnimal = (aId: string): Type[] => { const ids = new Set(types().map(t => typeTarif(t.id, aId))); return types().filter(t => ids.has(t.id)); };
+export const aPrixPropre = (a: any) => Object.values(a?.tarifs || {}).some((p: any) => p && (p.semaine ?? p.weekend ?? p.ferie) != null);
+export async function saveTarifsAnimal(aId: string, tarifs: Record<string, Partial<Prix>>) {
+  const a = animal(aId); if (!a) return;
+  const propres = Object.fromEntries(Object.entries(tarifs).filter(([, p]) => aPrixPropre({ tarifs: { x: p } })).map(([k, p]) => [k, { semaine: p.semaine ?? null, weekend: p.weekend ?? null, ferie: p.ferie ?? null }]));
+  const { tarifs: _, ...reste } = a;
+  await put('animaux', { ...reste, ...(Object.keys(propres).length ? { tarifs: propres } : {}), historique: [...(a.historique || []), { date: new Date().toISOString(), champs: 'prix' }] });
+}
 export function prixPour(r: any, aId: string): Prix {
   if (r.prixFiges?.[aId]) return r.prixFiges[aId];
-  const t = typeOf(r.typeId); let tid = r.typeId;
-  if (t.mode === 'jours' && t.espece) { const a = animal(aId); if (a && a.espece !== t.espece) { const alt = types().find(x => x.mode === 'jours' && x.espece === a.espece); if (alt) tid = alt.id; } }
-  const p = tarifOf(tid); return { semaine: p.semaine, weekend: p.weekend, ferie: p.ferie };
+  const tid = typeTarif(r.typeId, aId); return prixFusion(animal(aId)?.tarifs?.[tid], tarifOf(tid));
 }
 export function lignesResa(r: any, aId: string) {
   const t = typeOf(r.typeId); const p = prixPour(r, aId);
