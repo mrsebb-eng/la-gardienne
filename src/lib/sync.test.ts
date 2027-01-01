@@ -5,7 +5,7 @@ Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurabl
 const drive = new Map<string, { id: string; name: string; version: string; body: Uint8Array; appProperties?: any }>(); let n = 0;
 const bytes = (b: any) => typeof b === 'string' ? new TextEncoder().encode(b) : new Uint8Array(b);
 const fakeGoogle = () => ({
-  NeedAuth: class extends Error {}, hasToken: () => true, signIn: async () => 'tok', signOut: async () => {}, marquer: () => {}, preload: () => {},
+  NeedAuth: class extends Error {}, hasToken: () => true, signIn: async () => 'tok', signOut: async () => {}, forgetToken: () => {}, marquer: () => {}, preload: () => {},
   about: async () => ({ email: 'cliente@gmail.com', nom: 'Cliente' }),
   list: async () => [...drive.values()].map(({ body, ...f }) => f),
   download: async (id: string) => drive.get(id)!.body,
@@ -27,7 +27,7 @@ describe('synchronisation entre deux appareils', () => {
     const photo = await tel.db.putBlob(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' }));
     const rex = await tel.db.put('animaux', { nom: 'Rex', photo });
     await tel.sync.connecter('synchro123');
-    expect([...drive.values()].map(f => f.name).sort()).toEqual(['gardienne-donnees.json', 'gardienne-fichier-' + photo]);
+    expect([...drive.values()].map(f => f.name).sort()).toEqual(['gardienne-copie-' + tel.db.jour() + '.json', 'gardienne-donnees.json', 'gardienne-fichier-' + photo]);
     expect(new TextDecoder().decode([...drive.values()].find(f => f.name.endsWith('.json'))!.body)).not.toContain('Rex'); // chiffré
 
     const tab = await appareil();

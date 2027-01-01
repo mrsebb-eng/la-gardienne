@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import * as sync from '../lib/sync';
 import * as gg from '../lib/google';
 import { Top, Ic, go, T, Sel, Toggle, Seg, useUI, Empty, Sheet, Badge } from '../ui/kit';
-import { all, get, put, del, changePassword, setReadonly, readonly, copies, restaurerCopie, persistant, type Copie } from '../lib/db';
+import { all, get, put, del, changePassword, setReadonly, readonly, copies, lireCopie, restaurer, persistant, type Copie } from '../lib/db';
 import { settings, saveSettings, types, typeOf, animaux, DEFAULT_RULES } from '../lib/store';
 import { computeRappels, setEtat } from '../lib/notifs';
 import { today, addDays, fr, frLong, VACANCES } from '../lib/dates';
@@ -95,8 +95,13 @@ export function Types() {
 export function Sauvegarde() {
   const { toast, confirm } = useUI(); const s = settings(); const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [busy, setBusy] = useState(''); const [imp, setImp] = useState<{ f: File; pw: string } | null>(null); const [rempl, setRempl] = useState(false); const [cop, setCop] = useState<Copie[]>([]);
   const lireCopies = () => copies().then(setCop).catch(() => { }); useEffect(() => { lireCopies(); }, []);
-  const restaurer = async (c: Copie) => { if (!(await confirm({ title: 'Revenir à cette copie ?', text: `Copie du ${new Date(c.date).toLocaleString('fr-BE')} : ${c.n.animaux} animaux, ${c.n.maitres} maîtres, ${c.n.resas} réservations. Ce qui a été ajouté depuis sera retiré, aussi sur tes autres appareils synchronisés. L’état actuel est copié avant.`, ok: 'Restaurer', danger: true }))) return;
-    setBusy('Restauration…'); try { await restaurerCopie(c.id); toast('Copie restaurée'); } catch (e: any) { toast(e.message); } setBusy(''); lireCopies(); };
+  const [anc, setAnc] = useState<sync.Ancienne[] | null>(null);
+  const reprendre = async (lire: () => Promise<any>, tout: boolean) => {
+    setBusy('Lecture de la copie…'); try { const d = await lire(); const k = (c: string) => Object.keys(d[c] || {}).length; const quoi = `${k('animaux')} animaux, ${k('maitres')} maîtres, ${k('resas')} réservations`;
+      if (await confirm(tout ? { title: 'Revenir exactement à cette copie ?', text: `Elle contient ${quoi}. Ce qui a été ajouté ou modifié depuis sera perdu, aussi sur tes autres appareils.`, ok: 'Revenir', danger: true } : { title: 'Récupérer ce qui manque ?', text: `Cette copie contient ${quoi}. Les fiches absentes reviennent, les autres ne changent pas.`, ok: 'Récupérer' })) { const n = await restaurer(d, tout); toast(tout ? 'Copie restaurée' : `${n} éléments récupérés`); }
+    } catch (e: any) { toast(e.message || 'Cette version ne peut pas être lue.'); } setBusy(''); lireCopies(); };
+  const ligne = (k: string, date: string, n: any, note: string, lire: () => Promise<any>) => <div key={k} className="item" style={{ flexWrap: 'wrap' }}><div className="b"><b style={{ fontWeight: 600 }}>{new Date(date).toLocaleDateString('fr-BE', { dateStyle: 'medium' } as any)}{date.length > 10 ? ' ' + new Date(date).toTimeString().slice(0, 5) : ''}</b><small>{n ? `${n.animaux} animaux · ${n.maitres} maîtres · ${n.resas} réservations` : 'Ancienne version gardée par Google'}{note}</small></div>
+    <div className="row"><button className="btn sm" disabled={!!busy || readonly} onClick={() => reprendre(lire, false)}>Récupérer ce qui manque</button><button className="btn sm ghost" disabled={!!busy || readonly} onClick={() => reprendre(lire, true)}>Tout remettre</button></div></div>;
   useEffect(() => { if (location.hash.includes('import=1')) choose(); }, []);
   const exp = async () => { if (pw.length < 6) return toast('Mot de passe de 6 caractères au minimum'); if (pw !== pw2) return toast('Les mots de passe ne correspondent pas');
     setBusy('Préparation du fichier chiffré…'); try { const b = await exportBackup(pw); const f = new File([b], `Gardienne-sauvegarde-${today()}.gardienne`, { type: 'application/octet-stream' });
@@ -117,8 +122,10 @@ export function Sauvegarde() {
           <div className="small"><b>{imp.f.name}</b> ({Math.round(imp.f.size / 1024)} Ko)</div><T label="Mot de passe du fichier" type="password" value={imp.pw} onChange={(v: string) => setImp({ ...imp, pw: v })} />
           <Toggle label="Tout remplacer" sub="Supprime ce qui n’est pas dans le fichier" value={rempl} onChange={setRempl} />
           <div className="row end"><button className="btn ghost" onClick={() => setImp(null)}>Annuler</button><button className="btn" disabled={!!busy} onClick={doImport}>Importer</button></div></>}</div>
-      <div className="card"><h3><Ic n="clock" s={20} />Copies automatiques</h3><p className="small muted" style={{ marginTop: 0 }}>Une copie des fiches par jour, sans les photos. Elle sert à revenir en arrière après une erreur. Elle reste sur cet appareil : si le téléphone est perdu ou vidé, seuls Google Drive ou un fichier exporté te sauvent.</p>
-        {cop.length ? <div className="list">{cop.map(c => <div key={c.id} className="item"><div className="b"><b style={{ fontWeight: 600 }}>{new Date(c.date).toLocaleString('fr-BE', { dateStyle: 'medium', timeStyle: 'short' })}</b><small>{c.n.animaux} animaux · {c.n.maitres} maîtres · {c.n.resas} réservations{c.motif === 'avant' ? ' · avant import ou restauration' : ''}</small></div><button className="btn sm ghost" disabled={!!busy || readonly} onClick={() => restaurer(c)}>Restaurer</button></div>)}</div> : <p className="small muted">Aucune copie pour l’instant.</p>}
+      <div className="card"><h3><Ic n="clock" s={20} />Copies automatiques</h3><p className="small muted" style={{ marginTop: 0 }}>Une copie des fiches est faite chaque jour où tu ouvres l’application, sans les photos. Les 3 dernières sont gardées : la 4e remplace la 1re. Si beaucoup de fiches disparaissent, les bonnes copies ne sont plus remplacées.</p>
+        {cop.length ? <div className="list">{cop.map(c => ligne(c.id, c.date, c.n, c.motif === 'avant' ? ' · avant un changement' : '', () => lireCopie(c.id)))}</div> : <p className="small muted">Aucune copie pour l’instant.</p>}
+        <div className="sec">Dans Google Drive</div><p className="small muted" style={{ marginTop: 0 }}>Même principe si la synchronisation est active : ces copies survivent à la perte du téléphone.</p>
+        {anc ? (anc.length ? <div className="list">{anc.map(a => ligne(a.id + (a.rev || ''), a.date, a.n, '', () => sync.lireAncienne(a)))}</div> : <p className="small muted">Aucune ancienne version trouvée.</p>) : <button className="btn ghost block" disabled={!!busy} onClick={async () => { setBusy('Recherche dans Google Drive…'); try { setAnc(await sync.anciennes()); } catch (e: any) { toast(e.message); } setBusy(''); }}><Ic n="cloud" s={18} />Chercher dans Google Drive</button>}
         <p className="small" style={{ marginBottom: 0 }}>{persistant ? 'Protection contre le nettoyage automatique : active.' : 'Protection contre le nettoyage automatique : refusée par le navigateur. Installe l’application et autorise les notifications, puis rouvre-la.'}</p></div>
       <div className="card"><h3>Ancien appareil</h3><p className="small muted" style={{ marginTop: 0 }}>Après avoir importé tes données sur le nouvel appareil, passe celui-ci en lecture seule pour éviter de modifier deux versions.</p>
         <Toggle label="Cet appareil est en lecture seule" value={readonly} onChange={async v => { if (v && !(await confirm({ title: 'Passer en lecture seule ?', text: 'Tu pourras consulter les données mais plus les modifier (sauf en important une nouvelle sauvegarde).', ok: 'Lecture seule' }))) return; await setReadonly(v); }} /></div>
@@ -177,11 +184,14 @@ export function Synchro() {
     </div></>;
 }
 export function SyncBandeau() {
-  const e = useSync(); const [b, setB] = useState(false);
-  if (e.statut !== 'auth' && !(e.statut === 'erreur' && e.attente)) return null;
+  const e = useSync(); const { confirm } = useUI(); const [b, setB] = useState(false);
+  if (e.statut !== 'auth' && e.statut !== 'erreur') return null;
   const go2 = async () => { setB(true); try { await sync.synchroniser({ interactif: true }); } catch { /* message affiché */ } setB(false); };
+  if (e.suppressions) return <div className="warn err" style={{ borderRadius: 0, flexWrap: 'wrap' }} role="alert"><div style={{ flex: '1 1 100%' }}>{e.message}</div>
+    <button className="btn sm" disabled={b} onClick={async () => { setB(true); try { await sync.garderMesFiches(); } catch { /* message affiché */ } setB(false); }}>Garder mes fiches</button>
+    <button className="btn sm ghost" disabled={b} onClick={async () => { if (!(await confirm({ title: 'Supprimer ces fiches ici aussi ?', text: 'Une copie est faite juste avant.', ok: 'Supprimer', danger: true }))) return; setB(true); try { await sync.synchroniser({ force: true, interactif: true, accepter: true }); } catch { /* message affiché */ } setB(false); }}>Accepter</button></div>;
   return <div className="warn info" style={{ borderRadius: 0, justifyContent: 'center', alignItems: 'center' }} role="status"><Ic n="refresh" s={18} />
-    {e.statut === 'auth' ? 'Synchronisation en pause : reconnecte-toi à Google.' : 'Synchronisation en échec : ' + (e.message || '')}
+    {e.statut === 'auth' ? 'Copie vers Google Drive en pause. Tes fiches restent sur cet appareil.' : 'Synchronisation en échec : ' + (e.message || '')}
     <button className="btn sm" disabled={b} onClick={go2}>Synchroniser</button></div>;
 }
 export function Themes() {

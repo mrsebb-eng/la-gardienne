@@ -48,7 +48,7 @@ describe('protection des données', () => {
     const db = await remplie(); const p = await db.putBlob(new Blob([new Uint8Array([7])], { type: 'image/jpeg' }));
     await db.copier(); await db.copier(); expect((await db.copies()).length).toBe(1);
     await db.del('animaux', 'rex'); await db.put('animaux', { id: 'mia', nom: 'Mia' });
-    await db.restaurerCopie((await db.copies())[0].id);
+    await db.restaurer(await db.lireCopie((await db.copies())[0].id), true);
     expect(db.get('animaux', 'rex').nom).toBe('Rex'); expect(db.get('animaux', 'mia')).toBeUndefined();
     expect(db.tomb['animaux/rex']).toBeUndefined(); expect(await db.getBlob(p)).not.toBeNull();
     expect((await db.copies()).map(c => c.motif).sort()).toEqual(['auto', 'avant']);
@@ -58,5 +58,18 @@ describe('protection des données', () => {
     p.transaction = function (...a: any[]) { if (n++ === 0) throw new Error('InvalidStateError'); return vrai.apply(this, a); };
     try { await db.put('animaux', { id: 'mia', nom: 'Mia' }); } finally { p.transaction = vrai; }
     const db2 = await reouvre(); await db2.unlock('motdepasse1'); expect(db2.get('animaux', 'mia').nom).toBe('Mia');
+  });
+  it('rotation sur 3 jours : le jour 4 remplace le jour 1 ; une chute brutale garde les bonnes copies', async () => {
+    const db = await remplie(); for (let i = 0; i < 5; i++) await db.put('animaux', { id: 'a' + i, nom: 'A' + i });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let j = 1; j <= 5; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); await db.copier(); }
+      const jours = async () => (await db.copies()).filter(c => c.motif === 'auto').map(c => db.jour(new Date(c.date)).slice(-2));
+      expect(await jours()).toEqual(['05', '04', '03']);
+      for (let i = 0; i < 5; i++) await db.del('animaux', 'a' + i);
+      for (let j = 6; j <= 9; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); await db.copier(); }
+      expect(await jours()).toEqual(['05', '04', '03']); expect(db.chute).toMatchObject({ avant: 6, apres: 1 });
+      expect(await db.restaurer(await db.lireCopie(db.chute!.copie.id))).toBe(5); expect(db.all('animaux').length).toBe(6); expect(db.chute).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 });

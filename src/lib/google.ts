@@ -75,6 +75,16 @@ export async function list(): Promise<DFile[]> {
   return out;
 }
 export const about = async (): Promise<{ email: string; nom: string }> => { const j = await (await call(`${API}/about?fields=user(emailAddress,displayName)`)).json(); return { email: j.user?.emailAddress || '', nom: j.user?.displayName || '' }; };
+// Anciennes versions d'un fichier, gardées environ 30 jours par Google Drive
+export async function versions(id: string): Promise<{ id: string; modifiedTime: string }[]> {
+  const out: any[] = []; let page = '';
+  do { const j = await (await call(`${API}/files/${id}/revisions?pageSize=200&fields=${encodeURIComponent('nextPageToken,revisions(id,modifiedTime)')}${page ? '&pageToken=' + page : ''}`)).json(); out.push(...(j.revisions || [])); page = j.nextPageToken || ''; } while (page);
+  return out;
+}
+export async function downloadVersion(id: string, rev: string) {
+  const u = `${API}/files/${id}/revisions/${rev}`; const lire = async () => new Uint8Array(await (await call(u + '?alt=media')).arrayBuffer());
+  try { return await lire(); } catch (e) { if (e instanceof NeedAuth) throw e; await call(u, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"keepForever":true}' }); return lire(); }
+}
 export const download = async (id: string) => new Uint8Array(await (await call(`${API}/files/${id}?alt=media`)).arrayBuffer());
 export async function create(name: string, body: Uint8Array | string, props?: Record<string, string>): Promise<DFile> {
   const b = 'gardienne' + Math.random().toString(36).slice(2);

@@ -150,11 +150,11 @@ export async function getBlob(id: string): Promise<Blob | null> {
 export async function blobURL(id?: string) { if (!id) return ''; if (urlCache[id]) return urlCache[id]; const b = await getBlob(id); return b ? (urlCache[id] = URL.createObjectURL(b)) : ''; }
 export async function delBlob(id?: string) { if (!id) return; delete urlCache[id]; await tx('blobs', 'readwrite', s => { s.delete(id); }); await addTomb('_blob/' + id); changed(); }
 // Réglages de synchronisation : la clé de synchro est stockée chiffrée par la clé de l'appareil
-export async function getSync(): Promise<{ email: string; raw: Uint8Array; remoteVersion?: string; last?: string; dirty?: boolean } | null> {
+export async function getSync(): Promise<{ email: string; raw: Uint8Array; remoteVersion?: string; last?: string; dirty?: boolean; head?: any } | null> {
   const v = await metaGet('sync'); if (!v || !key) return null;
   return { ...v, raw: await decBytes(key, v.k) };
 }
-export async function setSync(p: { email?: string; raw?: Uint8Array; remoteVersion?: string; last?: string; dirty?: boolean } | null) {
+export async function setSync(p: { email?: string; raw?: Uint8Array; remoteVersion?: string; last?: string; dirty?: boolean; head?: any } | null) {
   if (!p) return metaSet('sync', null);
   const cur = (await metaGet('sync')) || {}; const { raw, ...rest } = p;
   await metaSet('sync', { ...cur, ...rest, ...(raw ? { k: await encBytes(key!, raw) } : {}) });
@@ -195,8 +195,8 @@ export async function completer(d: Etat) {
   await ecrire(multi(['recs', 'blobs'], 'readwrite', x => { for (const [k, v] of recs) x.objectStore('recs').put(v, k); for (const [k, v] of blobs) x.objectStore('blobs').put(v, k); }));
   await loadAll(); changed(); return recs.length;
 }
-// --- Copies automatiques (une par jour, 7 gardées) : base séparée, chiffrées par la même clé, sans les photos ---
-const COPIES = 7;
+// --- Copies automatiques (une par jour, 3 gardées : celle du jour 4 remplace celle du jour 1) : base séparée, chiffrées par la même clé, sans les photos ---
+const COPIES = 3;
 async function baseCopies(): Promise<IDBDatabase> {
   const f = await factory();
   return new Promise((ok, ko) => { const r = f.open('gardienne-copies', 1); r.onupgradeneeded = () => { r.result.createObjectStore('copies'); }; r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
@@ -205,19 +205,39 @@ async function surCopies<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) =>
   const d = await baseCopies();
   try { return await new Promise((ok, ko) => { const t = d.transaction('copies', mode); const r = fn(t.objectStore('copies')) as any; t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => ko(t.error); }); } finally { d.close(); }
 }
-export type Copie = { id: string; date: string; motif: string; n: { animaux: number; maitres: number; resas: number }; e: Enc };
+export type Copie = { id: string; date: string; motif: string; n: { animaux: number; maitres: number; resas: number }; total: number; e: Enc };
+export type Chute = { copie: Copie; avant: number; apres: number } | null;
+export let chute: Chute = null; // beaucoup de fiches ont disparu depuis la dernière copie : rotation suspendue, bonne copie gardée
+export const jour = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const copies = async () => (await surCopies<Copie[]>('readonly', s => s.getAll())).sort((a, b) => b.date.localeCompare(a.date));
-export async function copier(motif = 'auto') {
-  if (!key || !nbFiches(data)) return; // jamais de copie vide à la place d'une bonne
-  const l = await copies(); const date = new Date().toISOString(); if (motif === 'auto' && l.some(c => c.motif === 'auto' && c.date.slice(0, 10) === date.slice(0, 10))) return;
+export async function copier(motif = 'auto', accepter = false) {
+  if (!key) return; const l = await copies(); const date = new Date().toISOString(); const total = nbFiches(data);
+  if (motif === 'auto') {
+    const der = l.find(c => c.motif === 'auto');
+    const c: Chute = !accepter && der && der.total >= 4 && total < der.total / 2 ? { copie: der, avant: der.total, apres: total } : null;
+    if (!!c !== !!chute || c?.apres !== chute?.apres) { chute = c; notify(); }
+    if (c || (!accepter && der && jour(new Date(der.date)) === jour())) return;
+  }
+  if (!total) return; // jamais de copie vide à la place d'une bonne
   const n = (c: string) => Object.keys(data[c] || {}).length; const id = uid();
-  const c: Copie = { id, date, motif, n: { animaux: n('animaux'), maitres: n('maitres'), resas: n('resas') }, e: await encJSON(key, data) };
+  const c: Copie = { id, date, motif, n: { animaux: n('animaux'), maitres: n('maitres'), resas: n('resas') }, total, e: await encJSON(key, data) };
   const trop = l.filter(x => x.motif === motif).slice(COPIES - 1).map(x => x.id);
   await surCopies('readwrite', s => { s.put(c, id); for (const x of trop) s.delete(x); });
 }
-export async function restaurerCopie(id: string) {
+export async function lireCopie(id: string) {
   const c = (await copies()).find(x => x.id === id); if (!c) throw new Error('Copie introuvable.');
-  let d: any; try { d = await decJSON(key!, c.e); } catch { throw new Error('Cette copie ne peut pas être lue.'); }
-  await copier('avant'); await replaceAll({ data: d });
+  try { return await decJSON(key!, c.e); } catch { throw new Error('Cette copie ne peut pas être lue avec ce mot de passe. Cherche plutôt dans Google Drive : Plus › Sauvegarde.'); }
+}
+// tout = revenir exactement à la copie ; sinon remettre seulement les fiches qui manquent, sans toucher aux autres
+export async function restaurer(d: Etat['data'], tout = false) {
+  await copier('avant'); let n = 0;
+  if (tout) await replaceAll({ data: d });
+  else {
+    const now = new Date().toISOString(), t = { ...tomb }; const recs: [string, Enc][] = [];
+    for (const c in d) for (const id in d[c]) if (!data[c]?.[id]) { recs.push([`${c}/${id}`, await encJSON(key!, { ...d[c][id], updated: now })]); delete t[`${c}/${id}`]; n++; }
+    await ecrire(multi(['recs', 'meta'], 'readwrite', x => { for (const [k, v] of recs) x.objectStore('recs').put(v, k); x.objectStore('meta').put(t, 'tomb'); }));
+    await loadAll(); changed();
+  }
+  chute = null; notify(); return n;
 }
 export const unlocked = () => !!key;

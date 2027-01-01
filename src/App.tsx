@@ -57,7 +57,7 @@ function Routes() {
     <main className="main">{db.memoire && <div className="offline" style={{ background: 'var(--info)' }}>Aperçu : ce navigateur ne conserve pas les données. Installe l’application pour l’utiliser pour de vrai.</div>}{db.readonly && <div className="offline" style={{ background: 'var(--info)' }}>Appareil en lecture seule : les données ont été transférées sur un autre appareil.</div>}
       {db.ecritureRatee && <div className="warn err" style={{ borderRadius: 0, justifyContent: 'center' }} role="alert"><Ic n="alert" s={18} />Ta dernière modification n’est pas enregistrée. Libère de la place sur le téléphone, puis recommence.</div>}
       {db.illisibles > 0 && <div className="warn err" style={{ borderRadius: 0, justifyContent: 'center' }} role="alert"><Ic n="alert" s={18} />{db.illisibles} élément{db.illisibles > 1 ? 's' : ''} impossible{db.illisibles > 1 ? 's' : ''} à lire. Le reste est intact.<button className="btn sm" onClick={() => go('sauvegarde')}>Restaurer</button></div>}
-      <MajBandeau /><SyncBandeau /><Offline />{page}</main>
+      <ChuteBandeau /><MajBandeau /><SyncBandeau /><Offline />{page}</main>
     <Visionneuse /><ThemeColors />
   </div>;
 }
@@ -79,6 +79,13 @@ function Reminders() {
   }, []);
   return null;
 }
+// Beaucoup de fiches manquent par rapport à la dernière copie automatique
+function ChuteBandeau() {
+  const { toast, confirm } = useUI(); const c = db.chute; if (!c) return null;
+  return <div className="warn err" style={{ borderRadius: 0, flexWrap: 'wrap' }} role="alert"><div style={{ flex: '1 1 100%' }}><b>Des fiches ont disparu.</b> Il y en avait {c.avant} dans ta dernière copie, il y en a {c.apres} maintenant.</div>
+    <button className="btn sm" onClick={async () => { try { const n = await db.restaurer(await db.lireCopie(c.copie.id)); toast(`${n} éléments récupérés`); } catch (e: any) { toast(e.message); } }}>Récupérer</button>
+    <button className="btn sm ghost" onClick={async () => { if (await confirm({ title: 'Ces suppressions sont voulues ?', text: 'Les prochaines copies automatiques partiront des fiches actuelles.', ok: 'Oui, c’est voulu' })) await db.copier('auto', true); }}>C’est normal</button></div>;
+}
 function Panne() {
   return <div className="lock"><ThemeLogo s={120} /><h1>La Gardienne de vos Compagnons</h1>
     <div className="card" role="alert"><h2 style={{ fontSize: 20, marginBottom: 6 }}>Tes données ne répondent pas</h2>
@@ -89,7 +96,7 @@ function Panne() {
 export default function App() {
   const [boot, setBoot] = useState<'loading' | 'new' | 'locked' | 'panne'>('loading'); const [splash, setSplash] = useState(true); const [open, setOpen] = useState(false);
   useEffect(() => { preloadGoogle(); Promise.all([db.hasPassword(), (document as any).fonts?.ready]).then(([h]) => setBoot(h ? 'locked' : 'new')).catch(() => setBoot('panne')) /* jamais « nouvelle appli » si la lecture échoue */; }, []);
-  const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); db.demanderPersistance(); db.copier().catch(e => console.error('copie automatique', e)); if (location.hash.length < 3) location.hash = '#/accueil'; };
+  const unlocked = async () => { demarrerSync(); await ensureDefaults(); await archiveAttentes(); setOpen(true); db.demanderPersistance(); const copie = () => { if (document.visibilityState === 'visible') db.copier().catch(e => console.error('copie automatique', e)); }; copie(); document.addEventListener('visibilitychange', copie); if (location.hash.length < 3) location.hash = '#/accueil'; };
   return <UIProvider>
     {splash && <Splash ready={boot !== 'loading'} onDone={() => setSplash(false)} />}
     {boot !== 'loading' && (open ? <><Routes /><Reminders /></> : boot === 'panne' ? <Panne /> : <Lock mode={boot as 'new' | 'locked'} onOpen={unlocked} />)}

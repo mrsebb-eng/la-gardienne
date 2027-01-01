@@ -1,0 +1,49 @@
+import { describe, it, expect, vi } from 'vitest';
+import { IDBFactory } from 'fake-indexeddb';
+Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurable: true });
+const drive = new Map<string, any>(); let n = 0, appels = 0, coupe = Infinity, expire = Infinity, apres: any = null;
+const bytes = (b: any) => typeof b === 'string' ? new TextEncoder().encode(b) : new Uint8Array(b);
+class NeedAuth extends Error {}
+const pas = () => { appels++; if (appels >= expire) throw new NeedAuth('expiré'); if (appels >= coupe) throw new Error('réseau coupé'); };
+const g = () => ({ NeedAuth, hasToken: () => appels < expire, signIn: async () => 'tok', signOut: async () => {}, forgetToken: () => {}, versions: async () => [], marquer: () => {}, preload: () => {},
+  about: async () => { pas(); return { email: 'c@x', nom: 'C' }; }, list: async () => { pas(); return [...drive.values()].map(({ body, ...f }) => f); },
+  download: async (id: string) => { pas(); const b = drive.get(id)!.body; if (apres) { const f = apres; apres = null; await f(); } return b; },
+  create: async (name: string, body: any, p?: any) => { pas(); const id = 'f' + ++n; const f = { id, name, version: '1', body: bytes(body), appProperties: p }; drive.set(id, f); return f; },
+  update: async (id: string, body: any) => { pas(); const f = drive.get(id)!; f.body = bytes(body); f.version = String(+f.version + 1); return f; }, remove: async (id: string) => { drive.delete(id); } });
+async function app(usine = new IDBFactory()) { vi.resetModules(); vi.doMock('./google', g); (globalThis as any).indexedDB = usine; const db = await import('./db'); const sync = await import('./sync'); const store = await import('./store'); return { db, sync, store, usine }; }
+const raz = () => { appels = 0; coupe = expire = Infinity; };
+describe('synchro : pannes et suppressions', () => {
+  it('connexion Google expirée à chaque étape possible : aucune fiche ne disparaît', async () => {
+    drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); await a.store.ensureDefaults();
+    for (let i = 0; i < 5; i++) await a.db.put('animaux', { id: 'a' + i, nom: 'A' + i }); await a.sync.connecter('synchro123');
+    for (let k = 1; k <= 5; k++) for (const mode of ['expire', 'coupe']) { raz(); if (mode === 'expire') expire = k; else coupe = k; await a.db.put('animaux', { id: 'a0', nom: 'v' + k }); await a.sync.synchroniser({ force: true }).catch(() => {}); expect(a.db.all('animaux').length).toBe(5); }
+    raz(); const b = await app(a.usine); await b.db.unlock('motdepasse1'); expect(b.db.all('animaux').length).toBe(5); await b.sync.synchroniser({ force: true }); expect(b.db.all('animaux').length).toBe(5);
+  }, 60000);
+  it('premier envoi interrompu : réessayer plus tard finit par envoyer', async () => {
+    drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); await a.db.putBlob(new Blob([new Uint8Array([1])])); await a.db.put('animaux', { id: 'rex', nom: 'Rex' });
+    coupe = 4; await a.sync.connecter('synchro123').catch(() => {}); raz();
+    const b = await app(a.usine); await b.db.unlock('motdepasse1'); await b.sync.synchroniser({ force: true });
+    expect([...drive.values()].some(f => f.name === 'gardienne-donnees.json')).toBe(true);
+  }, 60000);
+  it('modification faite pendant une synchro : pas écrasée', async () => {
+    drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); await a.db.put('animaux', { id: 'rex', nom: 'Rex' }); await a.sync.connecter('synchro123');
+    const b = await app(); await b.db.createPassword('motdepasse2'); await b.sync.connecter('synchro123'); await new Promise(r => setTimeout(r, 5)); await b.db.put('animaux', { id: 'rex', nom: 'Rex tablette' }); await b.sync.synchroniser({ force: true });
+    apres = async () => { await new Promise(r => setTimeout(r, 5)); await a.db.put('animaux', { id: 'rex', nom: 'Rex dernier' }); };
+    await a.sync.synchroniser({ force: true }); expect(a.db.get('animaux', 'rex').nom).toBe('Rex dernier');
+  }, 60000);
+  it('la tablette supprime tout, puis synchro : le téléphone garde ses animaux', async () => {
+    drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); for (const i of ['rex', 'mia', 'neo']) await a.db.put('animaux', { id: i, nom: i }); await a.sync.connecter('synchro123');
+    const b = await app(); await b.db.createPassword('motdepasse2'); await b.sync.connecter('synchro123'); for (const i of ['rex', 'mia', 'neo']) await b.db.del('animaux', i); await b.sync.synchroniser({ force: true });
+    await a.sync.synchroniser({ force: true }); expect(a.db.all('animaux').length).toBe(3); expect(a.sync.getEtat().suppressions).toEqual({ n: 3, sur: 3 });
+    await a.sync.garderMesFiches(); await b.sync.synchroniser({ force: true }); expect(b.db.all('animaux').length).toBe(3);
+  }, 60000);
+  it('copies datées dans Google Drive : 3 gardées, récupérables après suppression', async () => {
+    drive.clear(); raz(); const a = await app(); await a.db.createPassword('motdepasse1'); await a.db.put('animaux', { id: 'rex', nom: 'Rex' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let j = 1; j <= 4; j++) { vi.setSystemTime(new Date(2027, 0, j, 10)); if (j === 1) await a.sync.connecter('synchro123'); else await a.sync.synchroniser({ force: true }); }
+      const l = await a.sync.anciennes(); expect(l.map(x => x.date)).toEqual(['2027-01-04', '2027-01-03', '2027-01-02']);
+      await a.db.del('animaux', 'rex'); await a.db.restaurer(await a.sync.lireAncienne(l[2])); expect(a.db.get('animaux', 'rex').nom).toBe('Rex');
+    } finally { vi.useRealTimers(); }
+  }, 60000);
+});
